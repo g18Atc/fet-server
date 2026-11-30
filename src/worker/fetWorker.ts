@@ -1,94 +1,106 @@
-import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { Queue, Worker, type Job } from 'bullmq';
+import { Queue, Worker, Job } from 'bullmq';
+import { spawn } from 'child_process';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 import { redis } from '../config/redis';
-import { parseFetActivitiesXml, type ParsedActivity } from '../xml/fetParser';
-import { serializeToFetXml } from '../xml/fetSerializer';
-import type { FetInput } from '../xml/schema';
+import { pool } from '../config/db';
+import { parseActivitiesXml } from '../xml/fetParser';
 
-export const FET_QUEUE_NAME = 'fet-timetable';
+export const FET_QUEUE_NAME = 'fet-generation-queue';
 
-export interface FetJobData {
-  input: FetInput;
-}
+export const fetQueue = new Queue(FET_QUEUE_NAME, { connection: redis });
 
-export interface FetJobResult {
-  activities: ParsedActivity[];
-}
-
-export const fetQueue = new Queue<FetJobData, FetJobResult>(FET_QUEUE_NAME, {
-  connection: redis,
-});
-
-function runFetCl(inputFilePath: string, outputDir: string): Promise<void> {
-  const fetClPath = process.env.FET_CL_PATH ?? 'fet-cl';
-
+function runFetBinary(inputPath: string, outputDir: string, timeLimitSec = 45): Promise<string> {
   return new Promise((resolve, reject) => {
+    const engineRoot = path.resolve(process.cwd(), 'fet-engine');
+    const binaryPath = path.join(engineRoot, 'bin', 'fet-cl');
+    const libPath = path.join(engineRoot, 'lib');
+
     const child = spawn(
-      fetClPath,
-      [`--inputfile=${inputFilePath}`, `--outputdir=${outputDir}`],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      binaryPath,
+      [
+        `--inputfile=${inputPath}`,
+        `--outputdir=${outputDir}`,
+        `--timelimitseconds=${timeLimitSec}`,
+      ],
+      {
+        env: {
+          ...process.env,
+          QT_QPA_PLATFORM: 'offscreen',
+          LD_LIBRARY_PATH: `${libPath}:${process.env.LD_LIBRARY_PATH || ''}`,
+        },
+      }
     );
 
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
+    let logs = '';
+    child.stdout.on('data', (chunk) => (logs += chunk.toString()));
+    child.stderr.on('data', (chunk) => (logs += chunk.toString()));
 
     child.on('error', (err) => reject(err));
     child.on('close', (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`fet-cl exited with code ${code}: ${stderr.trim()}`));
-      }
+      if (code === 0) resolve(logs);
+      else reject(new Error(`fet-cl exited with code ${code}:\n${logs}`));
     });
   });
 }
 
-async function findActivitiesXml(dir: string): Promise<string | null> {
-  const entries = await readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const nested = await findActivitiesXml(fullPath);
-      if (nested) return nested;
-    } else if (entry.isFile() && entry.name.endsWith('_activities.xml')) {
-      return fullPath;
+export function startFetWorker() {
+  const worker = new Worker(
+    FET_QUEUE_NAME,
+    async (job: Job<{ jobId: string; rawXml: string }>) => {
+      const { jobId, rawXml } = job.data;
+      const workDir = path.join('/tmp', 'fet_jobs', jobId);
+      const inputFile = path.join(workDir, 'input.fet');
+      const outputDir = path.join(workDir, 'out');
+
+      await pool.query(
+        `UPDATE timetable_jobs SET status = 'RUNNING', updated_at = NOW() WHERE id = $1`,
+        [jobId]
+      );
+
+      try {
+        await fs.mkdir(outputDir, { recursive: true });
+        await fs.writeFile(inputFile, rawXml, 'utf-8');
+
+        const stdout = await runFetBinary(inputFile, outputDir, 45);
+
+        // FET outputs to <outputDir>/timetables/input/input_activities.xml
+        const activitiesXmlPath = path.join(
+          outputDir,
+          'timetables',
+          'input',
+          'input_activities.xml'
+        );
+        const activitiesXml = await fs.readFile(activitiesXmlPath, 'utf-8');
+        const schedule = parseActivitiesXml(activitiesXml);
+
+        const resultPayload = { schedule, rawActivitiesXml: activitiesXml, logs: stdout };
+
+        await pool.query(
+          `UPDATE timetable_jobs SET status = 'DONE', result = $1, updated_at = NOW() WHERE id = $2`,
+          [JSON.stringify(resultPayload), jobId]
+        );
+
+        // Cache completed timetable in Redis for 24 hours
+        await redis.set(`timetable:${jobId}`, JSON.stringify(resultPayload), 'EX', 86400);
+
+        return resultPayload;
+      } catch (err: any) {
+        await pool.query(
+          `UPDATE timetable_jobs SET status = 'FAILED', error = $1, updated_at = NOW() WHERE id = $2`,
+          [err.message || 'Unknown solver error', jobId]
+        );
+        throw err;
+      } finally {
+        // Always clean up /tmp to protect Render's ephemeral disk
+        await fs.rm(workDir, { recursive: true, force: true });
+      }
+    },
+    {
+      connection: redis,
+      concurrency: 1, // Strict cap for Render Free 512MB RAM
     }
-  }
-  return null;
-}
+  );
 
-async function processFetJob(job: Job<FetJobData, FetJobResult>): Promise<FetJobResult> {
-  const workDir = await mkdtemp(join(tmpdir(), `fet-${job.id ?? 'job'}-`));
-
-  try {
-    const inputPath = join(workDir, 'timetable.fet');
-    const outputDir = join(workDir, 'out');
-    const xml = serializeToFetXml(job.data.input);
-
-    await writeFile(inputPath, xml, 'utf8');
-    await runFetCl(inputPath, outputDir);
-
-    const activitiesFile = await findActivitiesXml(outputDir);
-    if (!activitiesFile) {
-      throw new Error('fet-cl completed without generating a *_activities.xml file');
-    }
-
-    const activitiesXml = await readFile(activitiesFile, 'utf8');
-    const activities = parseFetActivitiesXml(activitiesXml);
-
-    return { activities };
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
-}
-
-export function startFetWorker(): Worker<FetJobData, FetJobResult> {
-  return new Worker<FetJobData, FetJobResult>(FET_QUEUE_NAME, processFetJob, {
-    connection: redis,
-  });
+  return worker;
 }
