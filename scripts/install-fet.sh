@@ -21,7 +21,7 @@ elif [[ -n "${FET_VERSION:-}" ]]; then
     "${BASE_URL}old/fet-${FET_VERSION}-bin.tar.xz"
   )
 else
-  HTML="$(curl -fsSL -A "${USER_AGENT}" --retry 3 --retry-delay 2 "${BASE_URL}" || true)"
+  HTML="$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -A "${USER_AGENT}" --retry 3 --retry-delay 2 "${BASE_URL}" || true)"
   ARCHIVE="$(printf '%s\n' "${HTML}" | grep -oE 'fet-[0-9]+\.[0-9]+\.[0-9]+-bin\.tar\.xz' | awk '!seen[$0]++' | tail -n 1 || true)"
 
   if [[ -n "${ARCHIVE}" ]]; then
@@ -40,7 +40,7 @@ trap 'rm -f fet.tar.xz' EXIT
 DOWNLOADED=0
 for url in "${CANDIDATE_URLS[@]}"; do
   echo "Downloading ${url}..."
-  if curl -fsSL -A "${USER_AGENT}" --retry 3 --retry-delay 2 "${url}" -o fet.tar.xz; then
+  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -A "${USER_AGENT}" --retry 3 --retry-delay 2 "${url}" -o fet.tar.xz; then
     DOWNLOADED=1
     break
   fi
