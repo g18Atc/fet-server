@@ -1,0 +1,233 @@
+{
+  "info": {
+    "name": "FET Timetabling API",
+    "description": "Postman collection for the FET Timetabling Server (health probes, timetable validation & generation, raw .fet XML debug, and job polling/management). Default baseUrl points to Render; override to http://localhost:3000 for local development.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://fet-server-3ke1.onrender.com",
+      "type": "string"
+    },
+    {
+      "key": "jobId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Liveness Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Lightweight liveness probe used by Render."
+          }
+        },
+        {
+          "name": "Readiness Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": ["{{baseUrl}}"],
+              "path": ["health", "ready"]
+            },
+            "description": "Deep readiness probe verifying PostgreSQL, Redis, fet-cl binary, queue counts, and memory usage."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Timetables",
+      "item": [
+        {
+          "name": "Validate Timetable Payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"institutionName\": \"Neptune University\",\n  \"timeLimitSeconds\": 45,\n  \"days\": [\"Monday\", \"Tuesday\", \"Wednesday\"],\n  \"hours\": [\"08:00-09:00\", \"09:00-10:00\", \"10:00-11:00\"],\n  \"teachers\": [\"Dr. Alice\", \"Prof. Bob\"],\n  \"subjects\": [\"Algorithms\", \"Databases\"],\n  \"studentGroups\": [\"CS-101\", \"CS-102\"],\n  \"rooms\": [\n    { \"name\": \"Room-A\", \"capacity\": 40 },\n    { \"name\": \"Lab-1\", \"capacity\": 30 }\n  ],\n  \"activities\": [\n    {\n      \"id\": 1,\n      \"teacher\": \"Dr. Alice\",\n      \"subject\": \"Algorithms\",\n      \"studentGroup\": \"CS-101\",\n      \"duration\": 1,\n      \"preferredRooms\": [\"Room-A\"]\n    },\n    {\n      \"id\": 2,\n      \"teacher\": \"Prof. Bob\",\n      \"subject\": \"Databases\",\n      \"studentGroup\": \"CS-102\",\n      \"duration\": 2,\n      \"preferredRooms\": [\"Lab-1\", \"Room-A\"]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/timetables/validate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "timetables", "validate"]
+            },
+            "description": "Validates the timetable payload and returns the generated .fet XML without enqueueing a solver job."
+          }
+        },
+        {
+          "name": "Generate Timetable (JSON)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.jobId) {",
+                  "    pm.collectionVariables.set('jobId', json.jobId);",
+                  "  }",
+                  "}",
+                  "pm.test('Accepted timetable generation job', function () {",
+                  "  pm.expect(pm.response.code).to.eql(202);",
+                  "  pm.expect(pm.response.json().jobId).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"institutionName\": \"Neptune University\",\n  \"timeLimitSeconds\": 45,\n  \"days\": [\"Monday\", \"Tuesday\", \"Wednesday\"],\n  \"hours\": [\"08:00-09:00\", \"09:00-10:00\", \"10:00-11:00\"],\n  \"teachers\": [\"Dr. Alice\", \"Prof. Bob\"],\n  \"subjects\": [\"Algorithms\", \"Databases\"],\n  \"studentGroups\": [\"CS-101\", \"CS-102\"],\n  \"rooms\": [\n    { \"name\": \"Room-A\", \"capacity\": 40 },\n    { \"name\": \"Lab-1\", \"capacity\": 30 }\n  ],\n  \"activities\": [\n    {\n      \"id\": 1,\n      \"teacher\": \"Dr. Alice\",\n      \"subject\": \"Algorithms\",\n      \"studentGroup\": \"CS-101\",\n      \"duration\": 1,\n      \"preferredRooms\": [\"Room-A\"]\n    },\n    {\n      \"id\": 2,\n      \"teacher\": \"Prof. Bob\",\n      \"subject\": \"Databases\",\n      \"studentGroup\": \"CS-102\",\n      \"duration\": 2,\n      \"preferredRooms\": [\"Lab-1\", \"Room-A\"]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/timetables/generate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "timetables", "generate"]
+            },
+            "description": "Validates the timetable payload, builds .fet XML, enqueues a BullMQ job, and stores jobId in collection variables."
+          }
+        },
+        {
+          "name": "Debug Raw .fet XML",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "  const json = pm.response.json();",
+                  "  if (json.jobId) {",
+                  "    pm.collectionVariables.set('jobId', json.jobId);",
+                  "  }",
+                  "}",
+                  "pm.test('Accepted raw XML job', function () {",
+                  "  pm.expect(pm.response.code).to.eql(202);",
+                  "  pm.expect(pm.response.json().jobId).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/xml"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<fet version=\"7.0.0\">\n  <Institution_Name>Debug University</Institution_Name>\n  <Comments>Minimal raw XML test</Comments>\n  <Days_List>\n    <Number_of_Days>1</Number_of_Days>\n    <Day><Name>Monday</Name></Day>\n  </Days_List>\n  <Hours_List>\n    <Number_of_Hours>2</Number_of_Hours>\n    <Hour><Name>08:00-09:00</Name></Hour>\n    <Hour><Name>09:00-10:00</Name></Hour>\n  </Hours_List>\n  <Subjects_List>\n    <Subject><Name>Math</Name></Subject>\n  </Subjects_List>\n  <Activity_Tags_List></Activity_Tags_List>\n  <Teachers_List>\n    <Teacher><Name>Dr. Alice</Name></Teacher>\n  </Teachers_List>\n  <Students_List>\n    <Year><Name>CS-101</Name><Number_of_Students>25</Number_of_Students></Year>\n  </Students_List>\n  <Activities_List>\n    <Activity>\n      <Teacher>Dr. Alice</Teacher>\n      <Subject>Math</Subject>\n      <Students>CS-101</Students>\n      <Duration>1</Duration>\n      <Total_Duration>1</Total_Duration>\n      <Id>1</Id>\n      <Activity_Group_Id>0</Activity_Group_Id>\n      <Active>true</Active>\n    </Activity>\n  </Activities_List>\n  <Buildings_List></Buildings_List>\n  <Rooms_List>\n    <Room><Name>Room-101</Name><Capacity>30</Capacity></Room>\n  </Rooms_List>\n  <Time_Constraints_List>\n    <ConstraintBasicCompulsoryTime>\n      <Weight_Percentage>100</Weight_Percentage>\n      <Active>true</Active>\n    </ConstraintBasicCompulsoryTime>\n  </Time_Constraints_List>\n  <Space_Constraints_List>\n    <ConstraintBasicCompulsorySpace>\n      <Weight_Percentage>100</Weight_Percentage>\n      <Active>true</Active>\n    </ConstraintBasicCompulsorySpace>\n  </Space_Constraints_List>\n</fet>",
+              "options": {
+                "raw": {
+                  "language": "xml"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/debug/raw-xml",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "debug", "raw-xml"]
+            },
+            "description": "Enqueues a raw .fet XML document directly to the FET worker and stores jobId in collection variables."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Jobs",
+      "item": [
+        {
+          "name": "Get Job Status / Result",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/jobs/{{jobId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "jobs", "{{jobId}}"]
+            },
+            "description": "Polls a job by UUID (Redis cache first, Postgres fallback)."
+          }
+        },
+        {
+          "name": "List Recent Jobs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/jobs?limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "jobs"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "DONE",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Lists recent timetable jobs, optionally filtered by status (PENDING, RUNNING, DONE, FAILED)."
+          }
+        },
+        {
+          "name": "Delete Job",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/jobs/{{jobId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "jobs", "{{jobId}}"]
+            },
+            "description": "Deletes a job record from PostgreSQL and clears any cached Redis entry."
+          }
+        }
+      ]
+    }
+  ]
+}
