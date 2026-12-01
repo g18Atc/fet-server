@@ -3,9 +3,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs/promises';
 import { constants as fsConstants } from 'fs';
-import * as path from 'path';
 import { pool } from '../config/db';
 import { redis } from '../config/redis';
+import { fetQueue, resolveFetEnginePaths } from '../worker/fetWorker';
 
 const execFileAsync = promisify(execFile);
 export const healthRouter = Router();
@@ -16,10 +16,25 @@ interface CheckResult {
   details?: string;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 async function checkPostgres(): Promise<CheckResult> {
   const start = Date.now();
   try {
-    await pool.query('SELECT 1');
+    await withTimeout(pool.query('SELECT 1'), 3000, 'Postgres check');
     return { status: 'up', latencyMs: Date.now() - start };
   } catch (err: any) {
     return { status: 'down', latencyMs: Date.now() - start, details: err.message };
@@ -29,7 +44,7 @@ async function checkPostgres(): Promise<CheckResult> {
 async function checkRedis(): Promise<CheckResult> {
   const start = Date.now();
   try {
-    const pong = await redis.ping();
+    const pong = await withTimeout(redis.ping(), 3000, 'Redis check');
     if (pong !== 'PONG') throw new Error(`Unexpected PING response: ${pong}`);
     return { status: 'up', latencyMs: Date.now() - start };
   } catch (err: any) {
@@ -39,9 +54,7 @@ async function checkRedis(): Promise<CheckResult> {
 
 async function checkFetEngine(): Promise<CheckResult> {
   const start = Date.now();
-  const engineRoot = path.resolve(process.cwd(), 'fet-engine');
-  const binaryPath = path.join(engineRoot, 'bin', 'fet-cl');
-  const libPath = path.join(engineRoot, 'lib');
+  const { binaryPath, libPath } = resolveFetEnginePaths();
 
   try {
     await fs.access(binaryPath, fsConstants.X_OK);
@@ -66,6 +79,18 @@ async function checkFetEngine(): Promise<CheckResult> {
   }
 }
 
+async function getQueueCounts() {
+  try {
+    return await withTimeout(
+      fetQueue.getJobCounts('waiting', 'active', 'completed', 'failed'),
+      2000,
+      'Queue stats'
+    );
+  } catch {
+    return null;
+  }
+}
+
 // 1. Lightweight liveness probe (set this as Render's Health Check Path)
 healthRouter.get('/health', (_req: Request, res: Response) => {
   res.status(200).json({
@@ -75,12 +100,13 @@ healthRouter.get('/health', (_req: Request, res: Response) => {
   });
 });
 
-// 2. Deep readiness probe (verifies DB, Redis, fet-cl binary, and RAM)
+// 2. Deep readiness probe (verifies DB, Redis, fet-cl binary, queue, and RAM)
 healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
-  const [postgres, redisCheck, fetEngine] = await Promise.all([
+  const [postgres, redisCheck, fetEngine, queue] = await Promise.all([
     checkPostgres(),
     checkRedis(),
     checkFetEngine(),
+    getQueueCounts(),
   ]);
 
   const allUp =
@@ -97,6 +123,7 @@ healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
       rss: Math.round(mem.rss / 1024 / 1024),
       heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
     },
+    queue,
     checks: {
       postgres,
       redis: redisCheck,
