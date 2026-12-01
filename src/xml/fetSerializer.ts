@@ -8,6 +8,46 @@ const builder = new XMLBuilder({
 });
 
 export function buildFetXml(data: TimetablePayload): string {
+  const defaultStudentsCount = Math.min(30, ...data.rooms.map((r) => r.capacity));
+  const allRoomNames = data.rooms.map((r) => r.name);
+
+  const singleRoomConstraints: Array<{
+    Weight_Percentage: number;
+    Activity_Id: number;
+    Room: string;
+    Permanently_Locked: boolean;
+    Active: boolean;
+  }> = [];
+
+  const multiRoomConstraints: Array<{
+    Weight_Percentage: number;
+    Activity_Id: number;
+    Number_of_Preferred_Rooms: number;
+    Preferred_Room: string[];
+    Active: boolean;
+  }> = [];
+
+  for (const act of data.activities) {
+    const roomsForActivity = act.preferredRooms ?? allRoomNames;
+    if (roomsForActivity.length === 1) {
+      singleRoomConstraints.push({
+        Weight_Percentage: 100,
+        Activity_Id: act.id,
+        Room: roomsForActivity[0],
+        Permanently_Locked: false,
+        Active: true,
+      });
+    } else if (roomsForActivity.length > 1) {
+      multiRoomConstraints.push({
+        Weight_Percentage: 100,
+        Activity_Id: act.id,
+        Number_of_Preferred_Rooms: roomsForActivity.length,
+        Preferred_Room: roomsForActivity,
+        Active: true,
+      });
+    }
+  }
+
   const fetObject = {
     '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
     fet: {
@@ -32,7 +72,7 @@ export function buildFetXml(data: TimetablePayload): string {
       Students_List: {
         Year: data.studentGroups.map((Name) => ({
           Name,
-          Number_of_Students: 30,
+          Number_of_Students: defaultStudentsCount,
         })),
       },
       Activities_List: {
@@ -43,7 +83,7 @@ export function buildFetXml(data: TimetablePayload): string {
           Duration: act.duration,
           Total_Duration: act.duration,
           Id: act.id,
-          Activity_Group_Id: act.id,
+          Activity_Group_Id: 0,
           Active: true,
         })),
       },
@@ -65,6 +105,12 @@ export function buildFetXml(data: TimetablePayload): string {
           Weight_Percentage: 100,
           Active: true,
         },
+        ...(singleRoomConstraints.length > 0
+          ? { ConstraintActivityPreferredRoom: singleRoomConstraints }
+          : {}),
+        ...(multiRoomConstraints.length > 0
+          ? { ConstraintActivityPreferredRooms: multiRoomConstraints }
+          : {}),
       },
     },
   };
