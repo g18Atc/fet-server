@@ -1,27 +1,22 @@
 import { z } from 'zod';
 
-export const ActivityInputSchema = z.object({
-  id: z.number().int().positive(),
-  teacher: z.string().min(1).optional(),
-  teachers: z.array(z.string().min(1)).optional(),
-  subject: z.string().min(1),
-  students: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-  duration: z.number().int().positive().default(1),
-  totalDuration: z.number().int().positive().optional(),
-  active: z.boolean().default(true),
-  activityGroupId: z.number().int().nonnegative().default(0),
-});
-
-export const FetInputSchema = z.object({
-  institutionName: z.string().min(1).default('Default Institution'),
-  comments: z.string().optional(),
+export const TimetablePayloadSchema = z.object({
+  institutionName: z.string().min(1).default('University'),
   days: z.array(z.string().min(1)).min(1),
   hours: z.array(z.string().min(1)).min(1),
+  teachers: z.array(z.string().min(1)).min(1),
   subjects: z.array(z.string().min(1)).min(1),
-  teachers: z.array(z.string().min(1)).default([]),
-  students: z.array(z.string().min(1)).min(1),
-  activities: z.array(ActivityInputSchema).min(1),
+  studentGroups: z.array(z.string().min(1)).min(1),
+  rooms: z.array(z.object({ name: z.string().min(1), capacity: z.number().int().positive() })).min(1),
+  activities: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      teacher: z.string().min(1),
+      subject: z.string().min(1),
+      studentGroup: z.string().min(1),
+      duration: z.number().int().positive().default(1),
+    })
+  ).min(1),
 });
 
-export type ActivityInput = z.infer<typeof ActivityInputSchema>;
-export type FetInput = z.infer<typeof FetInputSchema>;
+export type TimetablePayload = z.infer<typeof TimetablePayloadSchema>;
