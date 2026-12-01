@@ -4,7 +4,7 @@ import { promisify } from 'util';
 import * as fs from 'fs/promises';
 import { constants as fsConstants } from 'fs';
 import { pool } from '../config/db';
-import { redis } from '../config/redis';
+import { redis, withTimeout } from '../config/redis';
 import { fetQueue, resolveFetEnginePaths } from '../worker/fetWorker';
 
 const execFileAsync = promisify(execFile);
@@ -14,21 +14,6 @@ interface CheckResult {
   status: 'up' | 'down';
   latencyMs: number;
   details?: string;
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-    promise
-      .then((val) => {
-        clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-  });
 }
 
 async function checkPostgres(): Promise<CheckResult> {

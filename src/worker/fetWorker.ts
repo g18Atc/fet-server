@@ -3,7 +3,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { redis } from '../config/redis';
+import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
 import { parseActivitiesXml, ScheduledSlot } from '../xml/fetParser';
 
@@ -180,10 +180,16 @@ export function startFetWorker() {
         );
 
         // Cache completed timetable in Redis for 24 hours (best-effort)
-        try {
-          await redis.set(`timetable:${jobId}`, JSON.stringify(resultPayload), 'EX', 86400);
-        } catch (cacheErr: any) {
-          console.warn(`Redis cache write skipped for job ${jobId}:`, cacheErr.message);
+        if (isRedisReady()) {
+          try {
+            await withTimeout(
+              redis.set(`timetable:${jobId}`, JSON.stringify(resultPayload), 'EX', 86400),
+              1500,
+              'Redis cache write'
+            );
+          } catch (cacheErr: any) {
+            console.warn(`Redis cache write skipped for job ${jobId}:`, cacheErr.message);
+          }
         }
 
         return resultPayload;
