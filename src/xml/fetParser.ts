@@ -1,44 +1,27 @@
 import { XMLParser } from 'fast-xml-parser';
 
-export interface ParsedActivity {
-  id: number;
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  // Ensure single-activity timetables still parse as an array
+  isArray: (tagName) => tagName === 'Activity',
+});
+
+export interface ScheduledSlot {
+  activityId: number;
   day: string;
   hour: string;
   room: string | null;
 }
 
-interface RawActivityNode {
-  Id?: number | string;
-  Day?: string;
-  Hour?: string;
-  Room?: string;
-}
+export function parseActivitiesXml(xmlContent: string): ScheduledSlot[] {
+  const parsed = parser.parse(xmlContent);
+  const rawActivities = parsed?.Activities_Timetable?.Activity || [];
 
-interface RawActivitiesTimetable {
-  Activities_Timetable?: {
-    Activity?: RawActivityNode | RawActivityNode[];
-  };
-}
-
-const parser = new XMLParser({
-  ignoreAttributes: false,
-  trimValues: true,
-});
-
-export function parseFetActivitiesXml(xmlContent: string): ParsedActivity[] {
-  const parsed = parser.parse(xmlContent) as RawActivitiesTimetable;
-  const rawActivities = parsed.Activities_Timetable?.Activity;
-
-  if (!rawActivities) {
-    return [];
-  }
-
-  const list = Array.isArray(rawActivities) ? rawActivities : [rawActivities];
-
-  return list.map((item) => ({
-    id: Number(item.Id ?? 0),
-    day: String(item.Day ?? ''),
-    hour: String(item.Hour ?? ''),
+  return rawActivities.map((item: any) => ({
+    activityId: Number(item.Id),
+    day: String(item.Day),
+    hour: String(item.Hour),
     room: item.Room ? String(item.Room) : null,
   }));
 }
