@@ -23,6 +23,21 @@ tags:
     description: Async job status polling, listing, and cleanup
 
 paths:
+  /:
+    get:
+      tags:
+        - Health
+      operationId: getApiInfo
+      summary: API Directory
+      description: Returns service metadata and the list of available endpoints.
+      responses:
+        "200":
+          description: Service info and endpoint directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiInfoResponse"
+
   /health:
     get:
       tags:
@@ -231,6 +246,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ValidationErrorResponse"
+        "503":
+          description: Job queue unavailable (Redis not connected)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/debug/raw-xml:
     post:
@@ -336,6 +357,12 @@ paths:
                 status: PENDING
         "400":
           description: Missing/invalid .fet XML or out-of-range timeLimitSeconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Job queue unavailable (Redis not connected)
           content:
             application/json:
               schema:
@@ -465,6 +492,39 @@ paths:
 
 components:
   schemas:
+    ApiInfoResponse:
+      type: object
+      required:
+        - name
+        - version
+        - status
+        - endpoints
+      properties:
+        name:
+          type: string
+          example: fet-timetabling-api
+        version:
+          type: string
+          example: 1.0.0
+        status:
+          type: string
+          example: ok
+        endpoints:
+          type: array
+          items:
+            type: object
+            required:
+              - method
+              - path
+              - summary
+            properties:
+              method:
+                type: string
+              path:
+                type: string
+              summary:
+                type: string
+
     HealthLivenessResponse:
       type: object
       required:

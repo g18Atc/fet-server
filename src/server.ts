@@ -3,7 +3,7 @@ import express, { NextFunction, Request, RequestHandler, Response } from 'expres
 import cors from 'cors';
 import { randomUUID } from 'crypto';
 import { initDb, pool } from './config/db';
-import { redis } from './config/redis';
+import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
 import { fetQueue, startFetWorker } from './worker/fetWorker';
@@ -12,8 +12,43 @@ import { healthRouter } from './routes/health';
 const app = express();
 app.disable('x-powered-by');
 app.use(cors());
+
+// Normalize accidental double slashes from client baseUrl trailing slashes
+app.use((req, _res, next) => {
+  if (req.url.includes('//')) {
+    req.url = req.url.replace(/\/{2,}/g, '/');
+  }
+  next();
+});
+
 app.use(express.json({ limit: '2mb' }));
 app.use(express.text({ type: ['application/xml', 'text/xml', 'text/plain'], limit: '2mb' }));
+
+class QueueUnavailableError extends Error {
+  constructor(message = 'Job queue is unavailable (Redis not connected)') {
+    super(message);
+    this.name = 'QueueUnavailableError';
+  }
+}
+
+// Root API directory
+app.get('/', (_req, res) => {
+  res.json({
+    name: 'fet-timetabling-api',
+    version: '1.0.0',
+    status: 'ok',
+    endpoints: [
+      { method: 'GET', path: '/health', summary: 'Liveness probe' },
+      { method: 'GET', path: '/health/ready', summary: 'Deep readiness probe' },
+      { method: 'POST', path: '/api/timetables/validate', summary: 'Validate JSON payload & preview XML' },
+      { method: 'POST', path: '/api/timetables/generate', summary: 'Enqueue JSON timetable job' },
+      { method: 'POST', path: '/api/debug/raw-xml', summary: 'Enqueue raw .fet XML job' },
+      { method: 'GET', path: '/api/jobs', summary: 'List recent jobs' },
+      { method: 'GET', path: '/api/jobs/:jobId', summary: 'Get job status and result' },
+      { method: 'DELETE', path: '/api/jobs/:jobId', summary: 'Delete job record and cache' },
+    ],
+  });
+});
 
 // Mount health endpoints (/health, /health/ready)
 app.use(healthRouter);
@@ -27,13 +62,23 @@ function asyncHandler(
 }
 
 async function enqueueJob(jobId: string, rawXml: string, timeLimitSeconds = 45) {
+  if (!isRedisReady()) {
+    throw new QueueUnavailableError(
+      'Job queue is unavailable: Redis is not connected (check REDIS_URL)'
+    );
+  }
+
   await pool.query(
     `INSERT INTO timetable_jobs (id, status) VALUES ($1, 'PENDING')`,
     [jobId]
   );
 
   try {
-    await fetQueue.add('solve-timetable', { jobId, rawXml, timeLimitSeconds }, { jobId });
+    await withTimeout(
+      fetQueue.add('solve-timetable', { jobId, rawXml, timeLimitSeconds }, { jobId }),
+      5000,
+      'BullMQ enqueue'
+    );
   } catch (err: any) {
     await pool
       .query(
@@ -41,7 +86,7 @@ async function enqueueJob(jobId: string, rawXml: string, timeLimitSeconds = 45) 
         [`Failed to enqueue job: ${err.message || 'Queue error'}`, jobId]
       )
       .catch((dbErr) => console.error('Failed to mark unqueued job as FAILED:', dbErr));
-    throw err;
+    throw new QueueUnavailableError(`Failed to enqueue job: ${err.message || 'Queue unavailable'}`);
   }
 }
 
@@ -89,12 +134,16 @@ app.post(
       return res.status(400).json({ error: 'Provide raw .fet XML in request body' });
     }
 
-    const rawLimit = req.query.timeLimitSeconds ?? (typeof req.body === 'object' ? req.body?.timeLimitSeconds : undefined);
+    const rawLimit =
+      req.query.timeLimitSeconds ??
+      (typeof req.body === 'object' ? req.body?.timeLimitSeconds : undefined);
     let timeLimitSeconds = 45;
     if (rawLimit !== undefined) {
       const parsedLimit = Number(rawLimit);
       if (!Number.isInteger(parsedLimit) || parsedLimit < 5 || parsedLimit > 300) {
-        return res.status(400).json({ error: 'timeLimitSeconds must be an integer between 5 and 300' });
+        return res
+          .status(400)
+          .json({ error: 'timeLimitSeconds must be an integer between 5 and 300' });
       }
       timeLimitSeconds = parsedLimit;
     }
@@ -152,7 +201,7 @@ app.get(
   })
 );
 
-// 5. Check Job Status & Retrieve Parsed Output (Redis Cache -> Postgres Fallback)
+// 5. Check Job Status & Retrieve Parsed Output (Non-blocking Redis Cache -> Postgres Fallback)
 app.get(
   '/api/jobs/:jobId',
   asyncHandler(async (req, res) => {
@@ -162,19 +211,25 @@ app.get(
     }
     const jobId = parsedId.data;
 
-    try {
-      const cached = await redis.get(`timetable:${jobId}`);
-      if (cached) {
-        return res.json({
-          jobId,
-          status: 'DONE',
-          source: 'redis-cache',
-          result: JSON.parse(cached),
-          error: null,
-        });
+    if (isRedisReady()) {
+      try {
+        const cached = await withTimeout(
+          redis.get(`timetable:${jobId}`),
+          1500,
+          'Redis cache read'
+        );
+        if (cached) {
+          return res.json({
+            jobId,
+            status: 'DONE',
+            source: 'redis-cache',
+            result: JSON.parse(cached),
+            error: null,
+          });
+        }
+      } catch (cacheErr: any) {
+        console.warn(`Redis cache read failed for job ${jobId}:`, cacheErr.message);
       }
-    } catch (cacheErr: any) {
-      console.warn(`Redis cache read failed for job ${jobId}:`, cacheErr.message);
     }
 
     const { rows } = await pool.query(
@@ -188,10 +243,12 @@ app.get(
 
     const row = rows[0];
 
-    if (row.status === 'DONE' && row.result) {
-      redis
-        .set(`timetable:${jobId}`, JSON.stringify(row.result), 'EX', 86400)
-        .catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
+    if (row.status === 'DONE' && row.result && isRedisReady()) {
+      withTimeout(
+        redis.set(`timetable:${jobId}`, JSON.stringify(row.result), 'EX', 86400),
+        1500,
+        'Redis cache backfill'
+      ).catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
     }
 
     return res.json({
@@ -225,24 +282,37 @@ app.delete(
       return res.status(404).json({ error: 'Job not found' });
     }
 
-    await Promise.allSettled([
-      redis.del(`timetable:${jobId}`),
-      fetQueue.getJob(jobId).then((job) => job?.remove()),
-    ]);
+    if (isRedisReady()) {
+      await Promise.allSettled([
+        withTimeout(redis.del(`timetable:${jobId}`), 1500, 'Redis cache delete'),
+        withTimeout(
+          fetQueue.getJob(jobId).then((job) => job?.remove()),
+          1500,
+          'BullMQ job remove'
+        ),
+      ]);
+    }
 
     return res.json({ deleted: true, jobId });
   })
 );
 
 // 404 handler
-app.use((_req, res) => {
-  res.status(404).json({ error: 'Route not found' });
+app.use((req, res) => {
+  res.status(404).json({
+    error: 'Route not found',
+    method: req.method,
+    path: req.path,
+  });
 });
 
 // Centralized error handler
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof SyntaxError && 'body' in err) {
     return res.status(400).json({ error: 'Invalid JSON request body' });
+  }
+  if (err instanceof QueueUnavailableError) {
+    return res.status(503).json({ error: err.message });
   }
   console.error('Unhandled API error:', err);
   return res.status(500).json({ error: 'Internal server error' });
