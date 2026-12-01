@@ -2,11 +2,14 @@ import 'dotenv/config';
 import express, { NextFunction, Request, RequestHandler, Response } from 'express';
 import cors from 'cors';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 import { initDb, pool } from './config/db';
 import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
-import { fetQueue, startFetWorker } from './worker/fetWorker';
+import { parseFetInputXml } from './xml/fetImporter';
+import { fetQueue, RandomSeedConfig, startFetWorker } from './worker/fetWorker';
 import { healthRouter } from './routes/health';
 
 const app = express();
@@ -21,8 +24,8 @@ app.use((req, _res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '2mb' }));
-app.use(express.text({ type: ['application/xml', 'text/xml', 'text/plain'], limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.text({ type: ['application/xml', 'text/xml', 'text/plain'], limit: '10mb' }));
 
 class QueueUnavailableError extends Error {
   constructor(message = 'Job queue is unavailable (Redis not connected)') {
@@ -30,6 +33,61 @@ class QueueUnavailableError extends Error {
     this.name = 'QueueUnavailableError';
   }
 }
+
+interface ExampleEntry {
+  id: string;
+  name: string;
+  description: string;
+  format: 'json' | 'json+xml' | 'xml';
+  jsonPath?: string;
+  xmlPath?: string;
+  defaultTimeLimitSeconds: number;
+}
+
+const EXAMPLES_REGISTRY: ExampleEntry[] = [
+  {
+    id: 'small-quick-test',
+    name: 'Quick Smoke Test',
+    description: 'Minimal 2-day, 3-activity JSON payload for fast end-to-end verification.',
+    format: 'json',
+    jsonPath: 'examples/small-quick-test.json',
+    defaultTimeLimitSeconds: 30,
+  },
+  {
+    id: 'university-timetable',
+    name: 'CS Department Weekly Timetable',
+    description: '5-day, 6-hour university CS schedule (6 teachers, 7 subjects, 4 cohorts, 5 rooms, 18 activities).',
+    format: 'json',
+    jsonPath: 'examples/university-timetable.json',
+    defaultTimeLimitSeconds: 45,
+  },
+  {
+    id: 'full-university-ingestion',
+    name: 'Full FET 7.14.0 Master Ingestion Dataset',
+    description:
+      'Complete FET schema payload exercising buildings, real + virtual rooms, activity tags, qualifiedSubjects, 3-level Year/Group/Subgroup hierarchy, co-taught/split activities, and 22 time/space constraint types.',
+    format: 'json+xml',
+    jsonPath: 'examples/full-university-ingestion.json',
+    xmlPath: 'examples/full-university-ingestion.fet',
+    defaultTimeLimitSeconds: 60,
+  },
+  {
+    id: 'official-anna-university',
+    name: 'Official FET Example — Anna University Chennai',
+    description: 'Official FET dataset (54 subjects, 26 teachers, 12 cohorts, 16 rooms, 164 activities, 125 constraints).',
+    format: 'xml',
+    xmlPath: 'examples/official-fet/anna-university-chennai.fet',
+    defaultTimeLimitSeconds: 60,
+  },
+  {
+    id: 'official-batna-university',
+    name: 'Official FET Example — Batna University Mechanical Dept',
+    description: 'Official FET dataset with full Year/Group/Subgroup hierarchy, buildings, tags, and 215 constraints (298 activities).',
+    format: 'xml',
+    xmlPath: 'examples/official-fet/batna-university-mechanical.fet',
+    defaultTimeLimitSeconds: 90,
+  },
+];
 
 // Root API directory
 app.get('/', (_req, res) => {
@@ -42,9 +100,14 @@ app.get('/', (_req, res) => {
       { method: 'GET', path: '/health/ready', summary: 'Deep readiness probe' },
       { method: 'POST', path: '/api/timetables/validate', summary: 'Validate JSON payload & preview XML' },
       { method: 'POST', path: '/api/timetables/generate', summary: 'Enqueue JSON timetable job' },
+      { method: 'POST', path: '/api/timetables/import-fet', summary: 'Reverse-engineer .fet XML into structured JSON' },
       { method: 'POST', path: '/api/debug/raw-xml', summary: 'Enqueue raw .fet XML job' },
+      { method: 'GET', path: '/api/examples', summary: 'List built-in & official FET test datasets' },
+      { method: 'GET', path: '/api/examples/:exampleId', summary: 'Fetch full JSON/XML and parsed stats for an example dataset' },
+      { method: 'POST', path: '/api/examples/:exampleId/run', summary: 'Run built-in example dataset through FET solver and store in DB' },
       { method: 'GET', path: '/api/jobs', summary: 'List recent jobs' },
-      { method: 'GET', path: '/api/jobs/:jobId', summary: 'Get job status and result' },
+      { method: 'GET', path: '/api/jobs/:jobId', summary: 'Get job status and enriched multi-view result' },
+      { method: 'GET', path: '/api/jobs/:jobId/views/:viewType', summary: 'Get FET perspective view (teachers|students|rooms|days|conflicts)' },
       { method: 'DELETE', path: '/api/jobs/:jobId', summary: 'Delete job record and cache' },
     ],
   });
@@ -61,7 +124,12 @@ function asyncHandler(
   };
 }
 
-async function enqueueJob(jobId: string, rawXml: string, timeLimitSeconds = 45) {
+async function enqueueJob(
+  jobId: string,
+  rawXml: string,
+  timeLimitSeconds = 45,
+  randomSeed?: RandomSeedConfig
+) {
   if (!isRedisReady()) {
     throw new QueueUnavailableError(
       'Job queue is unavailable: Redis is not connected (check REDIS_URL)'
@@ -75,7 +143,11 @@ async function enqueueJob(jobId: string, rawXml: string, timeLimitSeconds = 45) 
 
   try {
     await withTimeout(
-      fetQueue.add('solve-timetable', { jobId, rawXml, timeLimitSeconds }, { jobId }),
+      fetQueue.add(
+        'solve-timetable',
+        { jobId, rawXml, timeLimitSeconds, randomSeed },
+        { jobId }
+      ),
       5000,
       'BullMQ enqueue'
     );
@@ -88,6 +160,26 @@ async function enqueueJob(jobId: string, rawXml: string, timeLimitSeconds = 45) 
       .catch((dbErr) => console.error('Failed to mark unqueued job as FAILED:', dbErr));
     throw new QueueUnavailableError(`Failed to enqueue job: ${err.message || 'Queue unavailable'}`);
   }
+}
+
+async function loadExampleData(entry: ExampleEntry) {
+  let jsonPayload: unknown = null;
+  let fetXml = '';
+
+  if (entry.jsonPath) {
+    const rawJson = await fs.readFile(path.resolve(process.cwd(), entry.jsonPath), 'utf8');
+    jsonPayload = JSON.parse(rawJson);
+  }
+
+  if (entry.xmlPath) {
+    fetXml = await fs.readFile(path.resolve(process.cwd(), entry.xmlPath), 'utf8');
+  } else if (jsonPayload) {
+    const parsed = TimetablePayloadSchema.parse(jsonPayload);
+    fetXml = buildFetXml(parsed);
+  }
+
+  const imported = parseFetInputXml(fetXml);
+  return { jsonPayload, fetXml, imported };
 }
 
 // 1. Validate structured JSON and preview generated .fet XML without enqueueing
@@ -115,7 +207,7 @@ app.post(
     const jobId = randomUUID();
     const rawXml = buildFetXml(parsed.data);
 
-    await enqueueJob(jobId, rawXml, parsed.data.timeLimitSeconds);
+    await enqueueJob(jobId, rawXml, parsed.data.timeLimitSeconds, parsed.data.randomSeed);
 
     return res.status(202).json({
       jobId,
@@ -125,7 +217,22 @@ app.post(
   })
 );
 
-// 3. Direct Raw .fet XML Test Endpoint (Great for observing XML outputs on Render)
+// 3. Reverse-engineer any .fet XML file into structured JSON entities, constraints & stats
+app.post('/api/timetables/import-fet', (req, res) => {
+  const rawXml = typeof req.body === 'string' ? req.body : req.body?.xml;
+  if (typeof rawXml !== 'string' || !rawXml.includes('<fet')) {
+    return res.status(400).json({ error: 'Provide raw .fet XML in request body' });
+  }
+
+  try {
+    const imported = parseFetInputXml(rawXml);
+    return res.status(200).json(imported);
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to parse .fet XML' });
+  }
+});
+
+// 4. Direct Raw .fet XML Test Endpoint (Great for observing XML outputs on Render)
 app.post(
   '/api/debug/raw-xml',
   asyncHandler(async (req, res) => {
@@ -140,10 +247,10 @@ app.post(
     let timeLimitSeconds = 45;
     if (rawLimit !== undefined) {
       const parsedLimit = Number(rawLimit);
-      if (!Number.isInteger(parsedLimit) || parsedLimit < 5 || parsedLimit > 300) {
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 5 || parsedLimit > 600) {
         return res
           .status(400)
-          .json({ error: 'timeLimitSeconds must be an integer between 5 and 300' });
+          .json({ error: 'timeLimitSeconds must be an integer between 5 and 600' });
       }
       timeLimitSeconds = parsedLimit;
     }
@@ -155,7 +262,107 @@ app.post(
   })
 );
 
-// 4. List recent jobs (supports ?limit=20&status=DONE)
+// 5. List built-in & official FET example datasets
+app.get(
+  '/api/examples',
+  asyncHandler(async (_req, res) => {
+    const items = await Promise.all(
+      EXAMPLES_REGISTRY.map(async (entry) => {
+        try {
+          const { imported } = await loadExampleData(entry);
+          return {
+            id: entry.id,
+            name: entry.name,
+            description: entry.description,
+            format: entry.format,
+            defaultTimeLimitSeconds: entry.defaultTimeLimitSeconds,
+            stats: imported.stats,
+            constraintSummary: imported.constraintSummary,
+          };
+        } catch {
+          return {
+            id: entry.id,
+            name: entry.name,
+            description: entry.description,
+            format: entry.format,
+            defaultTimeLimitSeconds: entry.defaultTimeLimitSeconds,
+            stats: null,
+          };
+        }
+      })
+    );
+
+    return res.json({ count: items.length, examples: items });
+  })
+);
+
+// 6. Inspect a built-in example dataset (full JSON, .fet XML, and imported breakdown)
+app.get(
+  '/api/examples/:exampleId',
+  asyncHandler(async (req, res) => {
+    const entry = EXAMPLES_REGISTRY.find((e) => e.id === req.params.exampleId);
+    if (!entry) {
+      return res.status(404).json({
+        error: 'Example dataset not found',
+        available: EXAMPLES_REGISTRY.map((e) => e.id),
+      });
+    }
+
+    const { jsonPayload, fetXml, imported } = await loadExampleData(entry);
+    return res.json({
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      format: entry.format,
+      jsonPayload,
+      fetXml,
+      imported,
+    });
+  })
+);
+
+// 7. Run a built-in example dataset through fet-cl and store in Postgres + Redis
+app.post(
+  '/api/examples/:exampleId/run',
+  asyncHandler(async (req, res) => {
+    const entry = EXAMPLES_REGISTRY.find((e) => e.id === req.params.exampleId);
+    if (!entry) {
+      return res.status(404).json({
+        error: 'Example dataset not found',
+        available: EXAMPLES_REGISTRY.map((e) => e.id),
+      });
+    }
+
+    let timeLimitSeconds = entry.defaultTimeLimitSeconds;
+    if (req.query.timeLimitSeconds !== undefined) {
+      const parsedLimit = Number(req.query.timeLimitSeconds);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 5 || parsedLimit > 600) {
+        return res
+          .status(400)
+          .json({ error: 'timeLimitSeconds must be an integer between 5 and 600' });
+      }
+      timeLimitSeconds = parsedLimit;
+    }
+
+    const { jsonPayload, fetXml } = await loadExampleData(entry);
+    const randomSeed =
+      jsonPayload && typeof jsonPayload === 'object' && 'randomSeed' in jsonPayload
+        ? (jsonPayload as { randomSeed?: RandomSeedConfig }).randomSeed
+        : undefined;
+
+    const jobId = randomUUID();
+    await enqueueJob(jobId, fetXml, timeLimitSeconds, randomSeed);
+
+    return res.status(202).json({
+      jobId,
+      exampleId: entry.id,
+      status: 'PENDING',
+      timeLimitSeconds,
+    });
+  })
+);
+
+// 8. List recent jobs (supports ?limit=20&status=DONE)
 app.get(
   '/api/jobs',
   asyncHandler(async (req, res) => {
@@ -201,7 +408,59 @@ app.get(
   })
 );
 
-// 5. Check Job Status & Retrieve Parsed Output (Non-blocking Redis Cache -> Postgres Fallback)
+async function fetchJobRecord(jobId: string) {
+  if (isRedisReady()) {
+    try {
+      const cached = await withTimeout(
+        redis.get(`timetable:${jobId}`),
+        1500,
+        'Redis cache read'
+      );
+      if (cached) {
+        return {
+          jobId,
+          status: 'DONE',
+          source: 'redis-cache' as const,
+          result: JSON.parse(cached),
+          error: null as string | null,
+        };
+      }
+    } catch (cacheErr: any) {
+      console.warn(`Redis cache read failed for job ${jobId}:`, cacheErr.message);
+    }
+  }
+
+  const { rows } = await pool.query(
+    `SELECT id, status, result, error, created_at, updated_at FROM timetable_jobs WHERE id = $1`,
+    [jobId]
+  );
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const row = rows[0];
+
+  if (row.status === 'DONE' && row.result && isRedisReady()) {
+    withTimeout(
+      redis.set(`timetable:${jobId}`, JSON.stringify(row.result), 'EX', 86400),
+      1500,
+      'Redis cache backfill'
+    ).catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
+  }
+
+  return {
+    jobId: row.id as string,
+    status: row.status as string,
+    source: 'postgres' as const,
+    result: row.result,
+    error: row.error as string | null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// 9. Check Job Status & Retrieve Parsed Output (Non-blocking Redis Cache -> Postgres Fallback)
 app.get(
   '/api/jobs/:jobId',
   asyncHandler(async (req, res) => {
@@ -209,61 +468,88 @@ app.get(
     if (!parsedId.success) {
       return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
     }
-    const jobId = parsedId.data;
 
-    if (isRedisReady()) {
-      try {
-        const cached = await withTimeout(
-          redis.get(`timetable:${jobId}`),
-          1500,
-          'Redis cache read'
-        );
-        if (cached) {
-          return res.json({
-            jobId,
-            status: 'DONE',
-            source: 'redis-cache',
-            result: JSON.parse(cached),
-            error: null,
-          });
-        }
-      } catch (cacheErr: any) {
-        console.warn(`Redis cache read failed for job ${jobId}:`, cacheErr.message);
-      }
-    }
-
-    const { rows } = await pool.query(
-      `SELECT id, status, result, error, created_at, updated_at FROM timetable_jobs WHERE id = $1`,
-      [jobId]
-    );
-
-    if (rows.length === 0) {
+    const record = await fetchJobRecord(parsedId.data);
+    if (!record) {
       return res.status(404).json({ error: 'Job not found' });
     }
 
-    const row = rows[0];
+    return res.json(record);
+  })
+);
 
-    if (row.status === 'DONE' && row.result && isRedisReady()) {
-      withTimeout(
-        redis.set(`timetable:${jobId}`, JSON.stringify(row.result), 'EX', 86400),
-        1500,
-        'Redis cache backfill'
-      ).catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
+// 10. FET-style perspective views for a completed job
+app.get(
+  '/api/jobs/:jobId/views/:viewType',
+  asyncHandler(async (req, res) => {
+    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
+    if (!parsedId.success) {
+      return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
+    }
+
+    const viewType = String(req.params.viewType).toLowerCase();
+    const allowedViews = ['teachers', 'students', 'rooms', 'days', 'conflicts'] as const;
+    if (!allowedViews.includes(viewType as (typeof allowedViews)[number])) {
+      return res.status(400).json({
+        error: 'Invalid viewType',
+        allowed: allowedViews,
+      });
+    }
+
+    const record = await fetchJobRecord(parsedId.data);
+    if (!record) {
+      return res.status(404).json({ error: 'Job not found' });
+    }
+
+    if (record.status !== 'DONE' || !record.result) {
+      return res.status(409).json({
+        error: `Job is currently ${record.status}; views are only available when DONE`,
+        status: record.status,
+      });
+    }
+
+    if (viewType === 'conflicts') {
+      return res.json({
+        jobId: record.jobId,
+        viewType,
+        softConflicts: record.result.softConflicts ?? { totalWeight: 0, lines: [] },
+        summary: record.result.summary ?? null,
+      });
+    }
+
+    const viewKeyMap = {
+      teachers: 'byTeacher',
+      students: 'byStudentSet',
+      rooms: 'byRoom',
+      days: 'byDay',
+    } as const;
+
+    const viewMap: Record<string, unknown> =
+      record.result.views?.[viewKeyMap[viewType as keyof typeof viewKeyMap]] ?? {};
+
+    const nameFilter = req.query.name ? String(req.query.name) : undefined;
+    if (nameFilter) {
+      const matched = Object.prototype.hasOwnProperty.call(viewMap, nameFilter)
+        ? { [nameFilter]: viewMap[nameFilter] }
+        : {};
+      return res.json({
+        jobId: record.jobId,
+        viewType,
+        filter: nameFilter,
+        data: matched,
+      });
     }
 
     return res.json({
-      jobId: row.id,
-      status: row.status,
-      source: 'postgres',
-      result: row.result,
-      error: row.error,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
+      jobId: record.jobId,
+      viewType,
+      keys: Object.keys(viewMap),
+      data: viewMap,
     });
   })
 );
 
-// 6. Delete a job record and its cached output
+// 11. Delete a job record and its cached output
 app.delete(
   '/api/jobs/:jobId',
   asyncHandler(async (req, res) => {

@@ -1,0 +1,312 @@
+{
+  "mode": "Official",
+  "institutionName": "Neptune Institute of Technology - Full FET Ingestion",
+  "comments": "Master dataset exercising buildings, real & virtual rooms, activity tags, qualified subjects, 3-level Year/Group/Subgroup hierarchy, co-taught/split activities, and all time/space constraints.",
+  "timeLimitSeconds": 60,
+  "randomSeed": {
+    "s10": 12345,
+    "s11": 23456,
+    "s12": 34567,
+    "s20": 45678,
+    "s21": 56789,
+    "s22": 67890
+  },
+  "days": [
+    { "name": "Mon", "longName": "Monday" },
+    { "name": "Tue", "longName": "Tuesday" },
+    { "name": "Wed", "longName": "Wednesday" },
+    { "name": "Thu", "longName": "Thursday" },
+    { "name": "Fri", "longName": "Friday" }
+  ],
+  "hours": [
+    { "name": "H1", "longName": "08:00-09:00" },
+    { "name": "H2", "longName": "09:00-10:00" },
+    { "name": "H3", "longName": "10:00-11:00" },
+    { "name": "H4", "longName": "11:00-12:00" },
+    { "name": "BREAK", "longName": "12:00-13:00 Lunch Break" },
+    { "name": "H5", "longName": "13:00-14:00" },
+    { "name": "H6", "longName": "14:00-15:00" }
+  ],
+  "buildings": [
+    { "name": "Engineering Block", "code": "ENG", "comments": "Main lecture halls and classrooms" },
+    { "name": "Computing Center", "code": "CMP", "comments": "Computer labs and hardware benches" },
+    { "name": "Science Annex", "code": "SCI", "comments": "Mathematics and seminar rooms" }
+  ],
+  "activityTags": [
+    { "name": "Lecture", "printable": true, "comments": "Large theory session" },
+    { "name": "Lab", "printable": true, "comments": "Hands-on lab session" },
+    { "name": "Tutorial", "printable": true, "comments": "Small group problem solving" },
+    { "name": "Seminar", "printable": false, "comments": "Internal department seminar" }
+  ],
+  "subjects": [
+    { "name": "CS101-Intro", "longName": "Introduction to Programming", "code": "CS101" },
+    { "name": "CS102-Discrete", "longName": "Discrete Mathematics", "code": "CS102" },
+    { "name": "CS201-DSA", "longName": "Data Structures and Algorithms", "code": "CS201" },
+    { "name": "CS202-Arch", "longName": "Computer Architecture", "code": "CS202" },
+    { "name": "CS301-OS", "longName": "Operating Systems", "code": "CS301" },
+    { "name": "CS302-DB", "longName": "Database Systems", "code": "CS302" },
+    { "name": "CS303-Net", "longName": "Computer Networks", "code": "CS303" },
+    { "name": "CS401-SE", "longName": "Software Engineering", "code": "CS401" },
+    { "name": "CS402-AI", "longName": "Artificial Intelligence", "code": "CS402" },
+    { "name": "CS403-Sec", "longName": "Information Security", "code": "CS403" }
+  ],
+  "teachers": [
+    {
+      "name": "Dr. Alice Morgan",
+      "code": "AM",
+      "targetNumberOfHours": 6,
+      "qualifiedSubjects": ["CS101-Intro", "CS201-DSA", "CS402-AI"]
+    },
+    {
+      "name": "Prof. Bob Vance",
+      "code": "BV",
+      "targetNumberOfHours": 6,
+      "qualifiedSubjects": ["CS202-Arch", "CS301-OS"]
+    },
+    {
+      "name": "Dr. Clara Chen",
+      "code": "CC",
+      "targetNumberOfHours": 6,
+      "qualifiedSubjects": ["CS102-Discrete", "CS201-DSA", "CS402-AI"]
+    },
+    {
+      "name": "Dr. David Okafor",
+      "code": "DO",
+      "targetNumberOfHours": 5,
+      "qualifiedSubjects": ["CS302-DB", "CS401-SE"]
+    },
+    {
+      "name": "Prof. Elena Rostova",
+      "code": "ER",
+      "targetNumberOfHours": 5,
+      "qualifiedSubjects": ["CS303-Net", "CS403-Sec"]
+    },
+    {
+      "name": "Dr. Frank Meyer",
+      "code": "FM",
+      "targetNumberOfHours": 5,
+      "qualifiedSubjects": ["CS101-Intro", "CS401-SE"]
+    },
+    {
+      "name": "Ms. Grace Lin",
+      "code": "GL",
+      "targetNumberOfHours": 4,
+      "qualifiedSubjects": ["CS101-Intro", "CS201-DSA", "CS302-DB"],
+      "comments": "Lab teaching fellow"
+    },
+    {
+      "name": "Mr. Henry Patel",
+      "code": "HP",
+      "targetNumberOfHours": 4,
+      "qualifiedSubjects": ["CS301-OS", "CS303-Net", "CS403-Sec"],
+      "comments": "Systems & networking lab instructor"
+    }
+  ],
+  "years": [
+    {
+      "name": "Year-1",
+      "numberOfStudents": 60,
+      "groups": [
+        {
+          "name": "Y1-CS-A",
+          "numberOfStudents": 30,
+          "subgroups": [
+            { "name": "Y1-CS-A1", "numberOfStudents": 15 },
+            { "name": "Y1-CS-A2", "numberOfStudents": 15 }
+          ]
+        },
+        {
+          "name": "Y1-CS-B",
+          "numberOfStudents": 30,
+          "subgroups": [
+            { "name": "Y1-CS-B1", "numberOfStudents": 15 },
+            { "name": "Y1-CS-B2", "numberOfStudents": 15 }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Year-2",
+      "numberOfStudents": 55,
+      "groups": [
+        { "name": "Y2-CS", "numberOfStudents": 55 }
+      ]
+    },
+    {
+      "name": "Year-3",
+      "numberOfStudents": 50,
+      "groups": [
+        { "name": "Y3-CS", "numberOfStudents": 50 }
+      ]
+    },
+    {
+      "name": "Year-4",
+      "numberOfStudents": 45,
+      "groups": [
+        { "name": "Y4-AI-Track", "numberOfStudents": 25 },
+        { "name": "Y4-Sec-Track", "numberOfStudents": 20 }
+      ]
+    }
+  ],
+  "rooms": [
+    { "name": "ENG-101", "building": "Engineering Block", "capacity": 80, "virtual": false },
+    { "name": "ENG-102", "building": "Engineering Block", "capacity": 65, "virtual": false },
+    { "name": "ENG-204", "building": "Engineering Block", "capacity": 40, "virtual": false },
+    { "name": "SCI-101", "building": "Science Annex", "capacity": 60, "virtual": false },
+    { "name": "SCI-102", "building": "Science Annex", "capacity": 35, "virtual": false },
+    { "name": "CMP-LAB-1", "building": "Computing Center", "capacity": 30, "virtual": false },
+    { "name": "CMP-LAB-2", "building": "Computing Center", "capacity": 30, "virtual": false },
+    { "name": "CMP-NET-LAB", "building": "Computing Center", "capacity": 30, "virtual": false },
+    {
+      "name": "VROOM-DUAL-LAB",
+      "capacity": 60,
+      "virtual": true,
+      "setsOfRealRooms": [
+        ["CMP-LAB-1", "CMP-LAB-2"]
+      ],
+      "comments": "Virtual combined lab room consuming two physical labs simultaneously"
+    }
+  ],
+  "activities": [
+    { "id": 1, "teacher": "Dr. Alice Morgan", "subject": "CS101-Intro", "activityTags": ["Lecture"], "studentGroup": "Year-1", "duration": 2, "totalDuration": 3, "activityGroupId": 1 },
+    { "id": 2, "teacher": "Dr. Alice Morgan", "subject": "CS101-Intro", "activityTags": ["Tutorial"], "studentGroup": "Y1-CS-A", "duration": 1, "totalDuration": 3, "activityGroupId": 1 },
+    { "id": 3, "teachers": ["Dr. Frank Meyer", "Ms. Grace Lin"], "subject": "CS101-Intro", "activityTags": ["Lab"], "studentGroup": "Y1-CS-A1", "duration": 2, "activityGroupId": 0 },
+    { "id": 4, "teachers": ["Dr. Frank Meyer", "Ms. Grace Lin"], "subject": "CS101-Intro", "activityTags": ["Lab"], "studentGroup": "Y1-CS-A2", "duration": 2, "activityGroupId": 0 },
+    { "id": 5, "teacher": "Dr. Clara Chen", "subject": "CS102-Discrete", "activityTags": ["Lecture"], "studentGroup": "Year-1", "duration": 2, "totalDuration": 3, "activityGroupId": 5 },
+    { "id": 6, "teacher": "Dr. Clara Chen", "subject": "CS102-Discrete", "activityTags": ["Tutorial"], "studentGroup": "Y1-CS-B", "duration": 1, "totalDuration": 3, "activityGroupId": 5 },
+    { "id": 7, "teacher": "Dr. Alice Morgan", "subject": "CS201-DSA", "activityTags": ["Lecture"], "studentGroup": "Y2-CS", "duration": 2, "totalDuration": 3, "activityGroupId": 7 },
+    { "id": 8, "teacher": "Dr. Clara Chen", "subject": "CS201-DSA", "activityTags": ["Tutorial"], "studentGroup": "Y2-CS", "duration": 1, "totalDuration": 3, "activityGroupId": 7 },
+    { "id": 9, "teachers": ["Dr. Alice Morgan", "Ms. Grace Lin"], "subject": "CS201-DSA", "activityTags": ["Lab"], "studentGroup": "Y2-CS", "duration": 2, "activityGroupId": 0, "preferredRooms": ["VROOM-DUAL-LAB"] },
+    { "id": 10, "teacher": "Prof. Bob Vance", "subject": "CS202-Arch", "activityTags": ["Lecture"], "studentGroup": "Y2-CS", "duration": 2, "totalDuration": 3, "activityGroupId": 10 },
+    { "id": 11, "teacher": "Prof. Bob Vance", "subject": "CS202-Arch", "activityTags": ["Tutorial"], "studentGroup": "Y2-CS", "duration": 1, "totalDuration": 3, "activityGroupId": 10 },
+    { "id": 12, "teacher": "Prof. Bob Vance", "subject": "CS301-OS", "activityTags": ["Lecture"], "studentGroup": "Y3-CS", "duration": 2, "totalDuration": 4, "activityGroupId": 12 },
+    { "id": 13, "teachers": ["Prof. Bob Vance", "Mr. Henry Patel"], "subject": "CS301-OS", "activityTags": ["Lab"], "studentGroup": "Y3-CS", "duration": 2, "totalDuration": 4, "activityGroupId": 12 },
+    { "id": 14, "teacher": "Dr. David Okafor", "subject": "CS302-DB", "activityTags": ["Lecture"], "studentGroup": "Y3-CS", "duration": 2, "totalDuration": 3, "activityGroupId": 14 },
+    { "id": 15, "teacher": "Ms. Grace Lin", "subject": "CS302-DB", "activityTags": ["Lab"], "studentGroup": "Y3-CS", "duration": 1, "totalDuration": 3, "activityGroupId": 14 },
+    { "id": 16, "teacher": "Prof. Elena Rostova", "subject": "CS303-Net", "activityTags": ["Lecture"], "studentGroup": "Y3-CS", "duration": 2, "totalDuration": 3, "activityGroupId": 16 },
+    { "id": 17, "teacher": "Mr. Henry Patel", "subject": "CS303-Net", "activityTags": ["Lab"], "studentGroup": "Y3-CS", "duration": 1, "totalDuration": 3, "activityGroupId": 16 },
+    { "id": 18, "teacher": "Dr. Frank Meyer", "subject": "CS401-SE", "activityTags": ["Lecture"], "students": ["Y4-AI-Track", "Y4-Sec-Track"], "duration": 2, "totalDuration": 3, "activityGroupId": 18 },
+    { "id": 19, "teacher": "Dr. David Okafor", "subject": "CS401-SE", "activityTags": ["Seminar"], "students": ["Y4-AI-Track", "Y4-Sec-Track"], "duration": 1, "totalDuration": 3, "activityGroupId": 18 },
+    { "id": 20, "teacher": "Dr. Clara Chen", "subject": "CS402-AI", "activityTags": ["Lecture"], "studentGroup": "Y4-AI-Track", "duration": 2, "totalDuration": 3, "activityGroupId": 20 },
+    { "id": 21, "teacher": "Dr. Alice Morgan", "subject": "CS402-AI", "activityTags": ["Lab"], "studentGroup": "Y4-AI-Track", "duration": 1, "totalDuration": 3, "activityGroupId": 20 },
+    { "id": 22, "teacher": "Prof. Elena Rostova", "subject": "CS403-Sec", "activityTags": ["Lecture"], "studentGroup": "Y4-Sec-Track", "duration": 2, "totalDuration": 3, "activityGroupId": 22 },
+    { "id": 23, "teacher": "Mr. Henry Patel", "subject": "CS403-Sec", "activityTags": ["Lab"], "studentGroup": "Y4-Sec-Track", "duration": 1, "totalDuration": 3, "activityGroupId": 22 },
+    { "id": 24, "teacher": "Dr. David Okafor", "subject": "CS302-DB", "activityTags": ["Tutorial"], "studentGroup": "Y3-CS", "duration": 1 },
+    { "id": 25, "teacher": "Dr. Frank Meyer", "subject": "CS101-Intro", "activityTags": ["Tutorial"], "studentGroup": "Y1-CS-B", "duration": 1 },
+    { "id": 26, "teacher": "Prof. Elena Rostova", "subject": "CS403-Sec", "activityTags": ["Seminar"], "studentGroup": "Y4-Sec-Track", "duration": 1 },
+    { "id": 27, "teacher": "Dr. Clara Chen", "subject": "CS102-Discrete", "activityTags": ["Tutorial"], "studentGroup": "Y1-CS-A", "duration": 1 },
+    { "id": 28, "teacher": "Mr. Henry Patel", "subject": "CS301-OS", "activityTags": ["Tutorial"], "studentGroup": "Y3-CS", "duration": 1 }
+  ],
+  "timeConstraints": {
+    "breakTimes": [
+      {
+        "weightPercentage": 100,
+        "times": [
+          { "day": "Mon", "hour": "BREAK" },
+          { "day": "Tue", "hour": "BREAK" },
+          { "day": "Wed", "hour": "BREAK" },
+          { "day": "Thu", "hour": "BREAK" },
+          { "day": "Fri", "hour": "BREAK" }
+        ]
+      }
+    ],
+    "teacherNotAvailableTimes": [
+      {
+        "teacher": "Dr. Alice Morgan",
+        "times": [{ "day": "Fri", "hour": "H6" }]
+      },
+      {
+        "teacher": "Prof. Bob Vance",
+        "times": [{ "day": "Mon", "hour": "H1" }]
+      }
+    ],
+    "teacherMaxHoursDaily": [
+      { "teacher": "Dr. Alice Morgan", "maxHoursDaily": 4 },
+      { "teacher": "Prof. Bob Vance", "maxHoursDaily": 4 }
+    ],
+    "teacherMinHoursDaily": [
+      { "teacher": "Dr. Clara Chen", "minHoursDaily": 1, "allowEmptyDays": true }
+    ],
+    "teacherMaxDaysPerWeek": [
+      { "teacher": "Dr. David Okafor", "maxDaysPerWeek": 4 }
+    ],
+    "teacherMaxGapsPerWeek": [
+      { "weightPercentage": 95, "teacher": "Prof. Elena Rostova", "maxGaps": 2 }
+    ],
+    "studentsSetNotAvailableTimes": [
+      {
+        "students": "Year-1",
+        "times": [{ "day": "Wed", "hour": "H6" }]
+      }
+    ],
+    "studentsSetMaxHoursDaily": [
+      { "students": "Year-1", "maxHoursDaily": 5 }
+    ],
+    "studentsSetMaxGapsPerWeek": [
+      { "students": "Y2-CS", "maxGaps": 2 }
+    ],
+    "minDaysBetweenActivities": [
+      { "weightPercentage": 100, "activityIds": [1, 2], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [5, 6], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [7, 8], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [10, 11], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [12, 13], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [14, 15], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [16, 17], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [18, 19], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [20, 21], "minDays": 1, "consecutiveIfSameDay": false },
+      { "weightPercentage": 100, "activityIds": [22, 23], "minDays": 1, "consecutiveIfSameDay": false }
+    ],
+    "activityPreferredStartingTime": [
+      { "weightPercentage": 100, "activityId": 1, "preferredDay": "Mon", "preferredHour": "H1", "permanentlyLocked": false }
+    ],
+    "activityPreferredTimeSlots": [
+      {
+        "weightPercentage": 100,
+        "activityId": 18,
+        "slots": [
+          { "day": "Tue", "hour": "H2" },
+          { "day": "Thu", "hour": "H2" },
+          { "day": "Tue", "hour": "H3" }
+        ]
+      }
+    ],
+    "activitiesSameStartingTime": [
+      { "weightPercentage": 100, "activityIds": [3, 4] }
+    ]
+  },
+  "spaceConstraints": {
+    "roomNotAvailableTimes": [
+      {
+        "room": "CMP-NET-LAB",
+        "times": [{ "day": "Fri", "hour": "H5" }]
+      }
+    ],
+    "activityPreferredRooms": [
+      { "activityId": 1, "rooms": ["ENG-101"] }
+    ],
+    "subjectPreferredRooms": [
+      { "subject": "CS102-Discrete", "rooms": ["SCI-101", "ENG-101", "ENG-102"] }
+    ],
+    "activityTagPreferredRooms": [
+      { "activityTag": "Lecture", "rooms": ["ENG-101", "ENG-102", "SCI-101"] },
+      { "activityTag": "Tutorial", "rooms": ["ENG-204", "SCI-102"] },
+      { "activityTag": "Lab", "rooms": ["CMP-LAB-1", "CMP-LAB-2", "CMP-NET-LAB", "VROOM-DUAL-LAB"] }
+    ],
+    "subjectActivityTagPreferredRooms": [
+      { "subject": "CS303-Net", "activityTag": "Lab", "rooms": ["CMP-NET-LAB"] }
+    ],
+    "teacherHomeRooms": [
+      { "teacher": "Dr. David Okafor", "rooms": ["ENG-102", "ENG-204"] }
+    ],
+    "studentsSetHomeRooms": [
+      { "students": "Y4-AI-Track", "rooms": ["ENG-204", "CMP-LAB-1"] }
+    ],
+    "teacherMinGapsBetweenBuildingChanges": [
+      { "teacher": "Dr. Alice Morgan", "minGaps": 1 }
+    ],
+    "studentsSetMinGapsBetweenBuildingChanges": [
+      { "students": "Y3-CS", "minGaps": 1 }
+    ]
+  }
+}
