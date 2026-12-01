@@ -1,0 +1,857 @@
+openapi: 3.0.3
+info:
+  title: FET Timetabling API
+  version: 1.0.0
+  description: >-
+    Asynchronous REST API wrapping the FET (Free Timetabling Software) CLI solver
+    (fet-cl) with Zod validation, BullMQ job queuing, Redis result caching, and
+    PostgreSQL job persistence. Converted from the Postman collection for import
+    into Bruno and other OpenAPI 3.0 clients.
+
+servers:
+  - url: https://fet-server-3ke1.onrender.com
+    description: Production Server (Render)
+  - url: http://localhost:3000
+    description: Local Development Server
+
+tags:
+  - name: Health
+    description: Liveness and deep readiness probes
+  - name: Timetables
+    description: Payload validation, timetable generation, and raw .fet XML debugging
+  - name: Jobs
+    description: Async job status polling, listing, and cleanup
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      operationId: getHealthLiveness
+      summary: Liveness Check
+      description: Lightweight liveness probe intended for Render's Health Check Path.
+      responses:
+        "200":
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthLivenessResponse"
+              example:
+                status: ok
+                uptimeSec: 142
+                timestamp: "2026-12-01T06:45:00.123Z"
+
+  /health/ready:
+    get:
+      tags:
+        - Health
+      operationId: getHealthReadiness
+      summary: Readiness Check
+      description: >-
+        Deep readiness probe verifying PostgreSQL, Redis, fet-cl binary,
+        BullMQ queue counts, and process memory usage.
+      responses:
+        "200":
+          description: All core dependencies are up and ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReadinessResponse"
+              example:
+                status: ready
+                uptimeSec: 142
+                memoryMb:
+                  rss: 98
+                  heapUsed: 44
+                queue:
+                  waiting: 0
+                  active: 0
+                  completed: 3
+                  failed: 0
+                checks:
+                  postgres:
+                    status: up
+                    latencyMs: 12
+                  redis:
+                    status: up
+                    latencyMs: 8
+                  fetEngine:
+                    status: up
+                    latencyMs: 95
+                    details: FET 7.14.0
+                timestamp: "2026-12-01T06:45:10.456Z"
+        "503":
+          description: One or more dependencies are degraded or unreachable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReadinessResponse"
+
+  /api/timetables/validate:
+    post:
+      tags:
+        - Timetables
+      operationId: validateTimetablePayload
+      summary: Validate Timetable Payload
+      description: >-
+        Validates the timetable JSON payload against TimetablePayloadSchema and
+        returns the generated .fet XML without enqueueing a solver job.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimetablePayload"
+            example:
+              institutionName: Neptune University
+              timeLimitSeconds: 45
+              days:
+                - Monday
+                - Tuesday
+                - Wednesday
+              hours:
+                - "08:00-09:00"
+                - "09:00-10:00"
+                - "10:00-11:00"
+              teachers:
+                - Dr. Alice
+                - Prof. Bob
+              subjects:
+                - Algorithms
+                - Databases
+              studentGroups:
+                - CS-101
+                - CS-102
+              rooms:
+                - name: Room-A
+                  capacity: 40
+                - name: Lab-1
+                  capacity: 30
+              activities:
+                - id: 1
+                  teacher: Dr. Alice
+                  subject: Algorithms
+                  studentGroup: CS-101
+                  duration: 1
+                  preferredRooms:
+                    - Room-A
+                - id: 2
+                  teacher: Prof. Bob
+                  subject: Databases
+                  studentGroup: CS-102
+                  duration: 2
+                  preferredRooms:
+                    - Lab-1
+                    - Room-A
+      responses:
+        "200":
+          description: Payload is valid and serialized XML is returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidateResponse"
+        "400":
+          description: Validation failed or malformed JSON body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+
+  /api/timetables/generate:
+    post:
+      tags:
+        - Timetables
+      operationId: generateTimetable
+      summary: Generate Timetable (JSON)
+      description: >-
+        Validates the timetable payload, builds .fet XML, creates a PENDING job
+        in PostgreSQL, and enqueues solving in BullMQ.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimetablePayload"
+            example:
+              institutionName: Neptune University
+              timeLimitSeconds: 45
+              days:
+                - Monday
+                - Tuesday
+                - Wednesday
+              hours:
+                - "08:00-09:00"
+                - "09:00-10:00"
+                - "10:00-11:00"
+              teachers:
+                - Dr. Alice
+                - Prof. Bob
+              subjects:
+                - Algorithms
+                - Databases
+              studentGroups:
+                - CS-101
+                - CS-102
+              rooms:
+                - name: Room-A
+                  capacity: 40
+                - name: Lab-1
+                  capacity: 30
+              activities:
+                - id: 1
+                  teacher: Dr. Alice
+                  subject: Algorithms
+                  studentGroup: CS-101
+                  duration: 1
+                  preferredRooms:
+                    - Room-A
+                - id: 2
+                  teacher: Prof. Bob
+                  subject: Databases
+                  studentGroup: CS-102
+                  duration: 2
+                  preferredRooms:
+                    - Lab-1
+                    - Room-A
+      responses:
+        "202":
+          description: Timetable generation job accepted and queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateAcceptedResponse"
+              example:
+                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+                status: PENDING
+                generatedInputXml: '<?xml version="1.0" encoding="UTF-8"?>...'
+        "400":
+          description: Validation failed or malformed JSON body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+
+  /api/debug/raw-xml:
+    post:
+      tags:
+        - Timetables
+      operationId: debugRawFetXml
+      summary: Debug Raw .fet XML
+      description: >-
+        Enqueues a raw .fet XML document directly to the FET worker without
+        running JSON schema conversion.
+      parameters:
+        - name: timeLimitSeconds
+          in: query
+          required: false
+          description: Optional solver time limit in seconds (5 to 300, default 45).
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 300
+            default: 45
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+            example: |
+              <?xml version="1.0" encoding="UTF-8"?>
+              <fet version="7.0.0">
+                <Institution_Name>Debug University</Institution_Name>
+                <Comments>Minimal raw XML test</Comments>
+                <Days_List>
+                  <Number_of_Days>1</Number_of_Days>
+                  <Day><Name>Monday</Name></Day>
+                </Days_List>
+                <Hours_List>
+                  <Number_of_Hours>2</Number_of_Hours>
+                  <Hour><Name>08:00-09:00</Name></Hour>
+                  <Hour><Name>09:00-10:00</Name></Hour>
+                </Hours_List>
+                <Subjects_List>
+                  <Subject><Name>Math</Name></Subject>
+                </Subjects_List>
+                <Activity_Tags_List></Activity_Tags_List>
+                <Teachers_List>
+                  <Teacher><Name>Dr. Alice</Name></Teacher>
+                </Teachers_List>
+                <Students_List>
+                  <Year><Name>CS-101</Name><Number_of_Students>25</Number_of_Students></Year>
+                </Students_List>
+                <Activities_List>
+                  <Activity>
+                    <Teacher>Dr. Alice</Teacher>
+                    <Subject>Math</Subject>
+                    <Students>CS-101</Students>
+                    <Duration>1</Duration>
+                    <Total_Duration>1</Total_Duration>
+                    <Id>1</Id>
+                    <Activity_Group_Id>0</Activity_Group_Id>
+                    <Active>true</Active>
+                  </Activity>
+                </Activities_List>
+                <Buildings_List></Buildings_List>
+                <Rooms_List>
+                  <Room><Name>Room-101</Name><Capacity>30</Capacity></Room>
+                </Rooms_List>
+                <Time_Constraints_List>
+                  <ConstraintBasicCompulsoryTime>
+                    <Weight_Percentage>100</Weight_Percentage>
+                    <Active>true</Active>
+                  </ConstraintBasicCompulsoryTime>
+                </Time_Constraints_List>
+                <Space_Constraints_List>
+                  <ConstraintBasicCompulsorySpace>
+                    <Weight_Percentage>100</Weight_Percentage>
+                    <Active>true</Active>
+                  </ConstraintBasicCompulsorySpace>
+                </Space_Constraints_List>
+              </fet>
+          application/json:
+            schema:
+              type: object
+              required:
+                - xml
+              properties:
+                xml:
+                  type: string
+                  description: Raw .fet XML document containing <fet
+                timeLimitSeconds:
+                  type: integer
+                  minimum: 5
+                  maximum: 300
+                  default: 45
+      responses:
+        "202":
+          description: Raw XML job accepted and queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawXmlAcceptedResponse"
+              example:
+                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+                status: PENDING
+        "400":
+          description: Missing/invalid .fet XML or out-of-range timeLimitSeconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/jobs:
+    get:
+      tags:
+        - Jobs
+      operationId: listJobs
+      summary: List Recent Jobs
+      description: >-
+        Lists recent timetable jobs ordered by created_at DESC without large
+        result XML or log blobs.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Number of jobs to return (clamped between 1 and 100, default 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: status
+          in: query
+          required: false
+          description: Optional case-insensitive job status filter.
+          schema:
+            type: string
+            enum:
+              - PENDING
+              - RUNNING
+              - DONE
+              - FAILED
+      responses:
+        "200":
+          description: List of recent jobs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobListResponse"
+        "400":
+          description: Invalid status filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/jobs/{jobId}:
+    get:
+      tags:
+        - Jobs
+      operationId: getJobStatus
+      summary: Get Job Status / Result
+      description: >-
+        Polls a job by UUID (Redis cache first with PostgreSQL fallback and
+        automatic 24h Redis cache backfill for completed jobs).
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: UUID of the timetable job.
+          schema:
+            type: string
+            format: uuid
+          example: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+      responses:
+        "200":
+          description: Job status and result payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDetailResponse"
+        "400":
+          description: Invalid jobId format (expected UUID)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+    delete:
+      tags:
+        - Jobs
+      operationId: deleteJob
+      summary: Delete Job
+      description: >-
+        Deletes a job record from PostgreSQL, evicts its Redis cache entry, and
+        removes any queued BullMQ job if still waiting.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: UUID of the timetable job.
+          schema:
+            type: string
+            format: uuid
+          example: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+      responses:
+        "200":
+          description: Job deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteJobResponse"
+              example:
+                deleted: true
+                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+        "400":
+          description: Invalid jobId format (expected UUID)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    HealthLivenessResponse:
+      type: object
+      required:
+        - status
+        - uptimeSec
+        - timestamp
+      properties:
+        status:
+          type: string
+          example: ok
+        uptimeSec:
+          type: integer
+          example: 142
+        timestamp:
+          type: string
+          format: date-time
+
+    CheckResult:
+      type: object
+      required:
+        - status
+        - latencyMs
+      properties:
+        status:
+          type: string
+          enum:
+            - up
+            - down
+        latencyMs:
+          type: number
+        details:
+          type: string
+
+    HealthReadinessResponse:
+      type: object
+      required:
+        - status
+        - uptimeSec
+        - memoryMb
+        - queue
+        - checks
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum:
+            - ready
+            - degraded
+        uptimeSec:
+          type: integer
+        memoryMb:
+          type: object
+          required:
+            - rss
+            - heapUsed
+          properties:
+            rss:
+              type: number
+            heapUsed:
+              type: number
+        queue:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: integer
+        checks:
+          type: object
+          required:
+            - postgres
+            - redis
+            - fetEngine
+          properties:
+            postgres:
+              $ref: "#/components/schemas/CheckResult"
+            redis:
+              $ref: "#/components/schemas/CheckResult"
+            fetEngine:
+              $ref: "#/components/schemas/CheckResult"
+        timestamp:
+          type: string
+          format: date-time
+
+    RoomInput:
+      type: object
+      required:
+        - name
+        - capacity
+      properties:
+        name:
+          type: string
+          minLength: 1
+        capacity:
+          type: integer
+          minimum: 1
+
+    ActivityInput:
+      type: object
+      required:
+        - id
+        - teacher
+        - subject
+        - studentGroup
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        teacher:
+          type: string
+          minLength: 1
+        subject:
+          type: string
+          minLength: 1
+        studentGroup:
+          type: string
+          minLength: 1
+        duration:
+          type: integer
+          minimum: 1
+          default: 1
+        preferredRooms:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+
+    TimetablePayload:
+      type: object
+      required:
+        - days
+        - hours
+        - teachers
+        - subjects
+        - studentGroups
+        - rooms
+        - activities
+      properties:
+        institutionName:
+          type: string
+          minLength: 1
+          default: University
+        timeLimitSeconds:
+          type: integer
+          minimum: 5
+          maximum: 300
+          default: 45
+        days:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        hours:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        teachers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        subjects:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        studentGroups:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        rooms:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/RoomInput"
+        activities:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ActivityInput"
+
+    ValidateResponse:
+      type: object
+      required:
+        - valid
+        - generatedInputXml
+      properties:
+        valid:
+          type: boolean
+          example: true
+        generatedInputXml:
+          type: string
+
+    GenerateAcceptedResponse:
+      type: object
+      required:
+        - jobId
+        - status
+        - generatedInputXml
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING
+        generatedInputXml:
+          type: string
+
+    RawXmlAcceptedResponse:
+      type: object
+      required:
+        - jobId
+        - status
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING
+
+    ScheduledSlot:
+      type: object
+      required:
+        - activityId
+        - day
+        - hour
+        - room
+      properties:
+        activityId:
+          type: integer
+        day:
+          type: string
+        hour:
+          type: string
+        room:
+          type: string
+          nullable: true
+
+    JobResultPayload:
+      type: object
+      required:
+        - schedule
+        - rawActivitiesXml
+        - logs
+      properties:
+        schedule:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduledSlot"
+        rawActivitiesXml:
+          type: string
+        logs:
+          type: string
+
+    JobSummary:
+      type: object
+      required:
+        - jobId
+        - status
+        - error
+        - createdAt
+        - updatedAt
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING
+            - RUNNING
+            - DONE
+            - FAILED
+        error:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    JobListResponse:
+      type: object
+      required:
+        - count
+        - jobs
+      properties:
+        count:
+          type: integer
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobSummary"
+
+    JobDetailResponse:
+      type: object
+      required:
+        - jobId
+        - status
+        - source
+        - result
+        - error
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING
+            - RUNNING
+            - DONE
+            - FAILED
+        source:
+          type: string
+          enum:
+            - redis-cache
+            - postgres
+        result:
+          $ref: "#/components/schemas/JobResultPayload"
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    DeleteJobResponse:
+      type: object
+      required:
+        - deleted
+        - jobId
+      properties:
+        deleted:
+          type: boolean
+          example: true
+        jobId:
+          type: string
+          format: uuid
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        allowed:
+          type: array
+          items:
+            type: string
+
+    ValidationErrorResponse:
+      type: object
+      required:
+        - error
+        - details
+      properties:
+        error:
+          type: string
+          example: Validation failed
+        details:
+          type: object
+          properties:
+            formErrors:
+              type: array
+              items:
+                type: string
+            fieldErrors:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
