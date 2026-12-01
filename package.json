@@ -1,12 +1,19 @@
 {
   "name": "fet-timetabling-api",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "install:fet": "bash scripts/install-fet.sh",
     "build": "npm run install:fet && tsc",
     "start": "node dist/server.js"
   },
   "dependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.14.0",
+    "@types/pg": "^8.11.6",
     "bullmq": "^5.12.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -14,13 +21,7 @@
     "fast-xml-parser": "^4.4.1",
     "ioredis": "^5.4.1",
     "pg": "^8.12.0",
+    "typescript": "^5.5.0",
     "zod": "^3.23.8"
-  },
-  "devDependencies": {
-    "@types/cors": "^2.8.17",
-    "@types/express": "^4.17.21",
-    "@types/node": "^20.14.0",
-    "@types/pg": "^8.11.6",
-    "typescript": "^5.5.0"
   }
 }
