@@ -2,7 +2,7 @@
 set -euo pipefail
 
 mkdir -p fet-engine
-if [ -x "fet-engine/bin/fet-cl" ]; then
+if [[ -x "fet-engine/bin/fet-cl" ]]; then
   echo "fet-cl already installed."
   exit 0
 fi
@@ -11,7 +11,7 @@ BASE_URL="https://lalescu.ro/liviu/fet/download/bin/"
 HTML="$(curl -fsSL --retry 3 --retry-delay 2 "$BASE_URL")"
 ARCHIVE="$(printf '%s\n' "$HTML" | grep -oE 'fet-[0-9]+\.[0-9]+\.[0-9]+-bin\.tar\.xz' | sort -V | tail -n 1 || true)"
 
-if [ -z "$ARCHIVE" ]; then
+if [[ -z "$ARCHIVE" ]]; then
   echo "Failed to detect FET Linux binary archive from $BASE_URL." >&2
   exit 1
 fi
@@ -52,7 +52,7 @@ else
   exit 1
 fi
 
-if [ ! -f "fet-engine/bin/fet-cl" ]; then
+if [[ ! -f "fet-engine/bin/fet-cl" ]]; then
   echo "Error: fet-engine/bin/fet-cl not found after extraction." >&2
   exit 1
 fi
