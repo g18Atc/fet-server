@@ -1,0 +1,184 @@
+{
+  "institutionName": "Neptune University - Computer Science",
+  "timeLimitSeconds": 45,
+  "days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+  "hours": [
+    "08:00-09:00",
+    "09:00-10:00",
+    "10:00-11:00",
+    "11:00-12:00",
+    "12:00-13:00",
+    "13:00-14:00"
+  ],
+  "teachers": [
+    "Dr. Alice",
+    "Prof. Bob",
+    "Dr. Clara",
+    "Dr. David",
+    "Prof. Elena",
+    "Dr. Frank"
+  ],
+  "subjects": [
+    "Data Structures",
+    "Algorithms",
+    "Operating Systems",
+    "Database Systems",
+    "Computer Networks",
+    "Software Engineering",
+    "Artificial Intelligence"
+  ],
+  "studentGroups": ["CS-Year1", "CS-Year2", "CS-Year3", "CS-Year4"],
+  "rooms": [
+    { "name": "Hall-A", "capacity": 80 },
+    { "name": "Hall-B", "capacity": 60 },
+    { "name": "Room-201", "capacity": 40 },
+    { "name": "Lab-1", "capacity": 35 },
+    { "name": "Lab-2", "capacity": 35 }
+  ],
+  "activities": [
+    {
+      "id": 1,
+      "teacher": "Dr. Alice",
+      "subject": "Data Structures",
+      "studentGroup": "CS-Year1",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Hall-B"]
+    },
+    {
+      "id": 2,
+      "teacher": "Dr. Alice",
+      "subject": "Data Structures",
+      "studentGroup": "CS-Year1",
+      "duration": 1,
+      "preferredRooms": ["Lab-1", "Lab-2"]
+    },
+    {
+      "id": 3,
+      "teacher": "Prof. Bob",
+      "subject": "Algorithms",
+      "studentGroup": "CS-Year2",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Room-201"]
+    },
+    {
+      "id": 4,
+      "teacher": "Prof. Bob",
+      "subject": "Algorithms",
+      "studentGroup": "CS-Year2",
+      "duration": 1,
+      "preferredRooms": ["Lab-1", "Lab-2"]
+    },
+    {
+      "id": 5,
+      "teacher": "Dr. Clara",
+      "subject": "Operating Systems",
+      "studentGroup": "CS-Year2",
+      "duration": 2,
+      "preferredRooms": ["Hall-B", "Room-201"]
+    },
+    {
+      "id": 6,
+      "teacher": "Dr. Clara",
+      "subject": "Operating Systems",
+      "studentGroup": "CS-Year2",
+      "duration": 1,
+      "preferredRooms": ["Lab-2"]
+    },
+    {
+      "id": 7,
+      "teacher": "Dr. David",
+      "subject": "Database Systems",
+      "studentGroup": "CS-Year3",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Hall-B"]
+    },
+    {
+      "id": 8,
+      "teacher": "Dr. David",
+      "subject": "Database Systems",
+      "studentGroup": "CS-Year3",
+      "duration": 1,
+      "preferredRooms": ["Lab-1", "Lab-2"]
+    },
+    {
+      "id": 9,
+      "teacher": "Prof. Elena",
+      "subject": "Computer Networks",
+      "studentGroup": "CS-Year3",
+      "duration": 2,
+      "preferredRooms": ["Hall-B", "Room-201"]
+    },
+    {
+      "id": 10,
+      "teacher": "Prof. Elena",
+      "subject": "Computer Networks",
+      "studentGroup": "CS-Year3",
+      "duration": 1,
+      "preferredRooms": ["Lab-1"]
+    },
+    {
+      "id": 11,
+      "teacher": "Dr. Frank",
+      "subject": "Software Engineering",
+      "studentGroup": "CS-Year4",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Room-201"]
+    },
+    {
+      "id": 12,
+      "teacher": "Dr. Frank",
+      "subject": "Software Engineering",
+      "studentGroup": "CS-Year4",
+      "duration": 1,
+      "preferredRooms": ["Room-201", "Lab-2"]
+    },
+    {
+      "id": 13,
+      "teacher": "Dr. Alice",
+      "subject": "Artificial Intelligence",
+      "studentGroup": "CS-Year4",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Hall-B"]
+    },
+    {
+      "id": 14,
+      "teacher": "Prof. Bob",
+      "subject": "Artificial Intelligence",
+      "studentGroup": "CS-Year4",
+      "duration": 1,
+      "preferredRooms": ["Lab-1", "Lab-2"]
+    },
+    {
+      "id": 15,
+      "teacher": "Dr. Clara",
+      "subject": "Data Structures",
+      "studentGroup": "CS-Year1",
+      "duration": 1,
+      "preferredRooms": ["Room-201", "Hall-B"]
+    },
+    {
+      "id": 16,
+      "teacher": "Dr. David",
+      "subject": "Software Engineering",
+      "studentGroup": "CS-Year3",
+      "duration": 1,
+      "preferredRooms": ["Room-201"]
+    },
+    {
+      "id": 17,
+      "teacher": "Prof. Elena",
+      "subject": "Algorithms",
+      "studentGroup": "CS-Year1",
+      "duration": 2,
+      "preferredRooms": ["Hall-A", "Hall-B"]
+    },
+    {
+      "id": 18,
+      "teacher": "Dr. Frank",
+      "subject": "Database Systems",
+      "studentGroup": "CS-Year2",
+      "duration": 1,
+      "preferredRooms": ["Lab-1", "Room-201"]
+    }
+  ]
+}

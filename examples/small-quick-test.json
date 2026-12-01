@@ -1,0 +1,39 @@
+{
+  "institutionName": "Neptune Quick Test College",
+  "timeLimitSeconds": 30,
+  "days": ["Monday", "Tuesday"],
+  "hours": ["08:00-09:00", "09:00-10:00", "10:00-11:00"],
+  "teachers": ["Dr. Alice", "Prof. Bob"],
+  "subjects": ["Algorithms", "Databases"],
+  "studentGroups": ["CS-101", "CS-102"],
+  "rooms": [
+    { "name": "Room-A", "capacity": 40 },
+    { "name": "Lab-1", "capacity": 30 }
+  ],
+  "activities": [
+    {
+      "id": 1,
+      "teacher": "Dr. Alice",
+      "subject": "Algorithms",
+      "studentGroup": "CS-101",
+      "duration": 1,
+      "preferredRooms": ["Room-A"]
+    },
+    {
+      "id": 2,
+      "teacher": "Prof. Bob",
+      "subject": "Databases",
+      "studentGroup": "CS-102",
+      "duration": 2,
+      "preferredRooms": ["Lab-1", "Room-A"]
+    },
+    {
+      "id": 3,
+      "teacher": "Dr. Alice",
+      "subject": "Algorithms",
+      "studentGroup": "CS-102",
+      "duration": 1,
+      "preferredRooms": ["Room-A", "Lab-1"]
+    }
+  ]
+}
