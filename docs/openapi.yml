@@ -18,9 +18,11 @@ tags:
   - name: Health
     description: Liveness and deep readiness probes
   - name: Timetables
-    description: Payload validation, timetable generation, and raw .fet XML debugging
+    description: Payload validation, timetable generation, .fet XML import, and debugging
+  - name: Examples
+    description: Built-in and official FET test datasets
   - name: Jobs
-    description: Async job status polling, listing, and cleanup
+    description: Async job status polling, perspective views, listing, and cleanup
 
 paths:
   /:
@@ -253,6 +255,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/timetables/import-fet:
+    post:
+      tags:
+        - Timetables
+      operationId: importFetXml
+      summary: Import / Reverse-Engineer .fet XML
+      description: Parses any FET 5.x-7.x XML file into structured JSON entities, constraint counts, and stats.
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+          application/json:
+            schema:
+              type: object
+              required:
+                - xml
+              properties:
+                xml:
+                  type: string
+      responses:
+        "200":
+          description: Parsed FET document structure
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Invalid or missing .fet XML
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/debug/raw-xml:
     post:
       tags:
@@ -363,6 +401,98 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Job queue unavailable (Redis not connected)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/examples:
+    get:
+      tags:
+        - Examples
+      operationId: listExamples
+      summary: List Built-In & Official FET Examples
+      description: Lists all built-in and official FET datasets with entity and constraint counts.
+      responses:
+        "200":
+          description: List of available example datasets
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/examples/{exampleId}:
+    get:
+      tags:
+        - Examples
+      operationId: getExample
+      summary: Get Example Dataset Details
+      description: Returns the full JSON payload, .fet XML, and imported stats for an example dataset.
+      parameters:
+        - name: exampleId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: full-university-ingestion
+      responses:
+        "200":
+          description: Full example dataset payload and XML
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "404":
+          description: Example dataset not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/examples/{exampleId}/run:
+    post:
+      tags:
+        - Examples
+      operationId: runExample
+      summary: Run Built-In Example Dataset
+      description: Enqueues a built-in or official FET dataset through fet-cl and persists results in PostgreSQL and Redis.
+      parameters:
+        - name: exampleId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: full-university-ingestion
+        - name: timeLimitSeconds
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 600
+      responses:
+        "202":
+          description: Example job accepted and queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawXmlAcceptedResponse"
+        "400":
+          description: Invalid timeLimitSeconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Example dataset not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Job queue unavailable
           content:
             application/json:
               schema:
@@ -485,6 +615,64 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/jobs/{jobId}/views/{viewType}:
+    get:
+      tags:
+        - Jobs
+      operationId: getJobView
+      summary: Get FET Perspective View
+      description: Returns teacher, student, room, day, or soft-conflict views for a completed job.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: viewType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - teachers
+              - students
+              - rooms
+              - days
+              - conflicts
+        - name: name
+          in: query
+          required: false
+          description: Optional entity name filter (for teachers, students, rooms, or days).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Perspective view payload
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          description: Invalid jobId or viewType
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Job not DONE yet
           content:
             application/json:
               schema:
