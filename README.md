@@ -34,6 +34,7 @@ DATABASE_URL=postgresql://<user>:<password>@<host>.neon.tech/<db>?sslmode=requir
 REDIS_URL=https://<host>.upstash.io
 REDIS_TOKEN=<upstash-token>
 # Alternatively: REDIS_URL=rediss://default:<token>@<host>.upstash.io:6379
+CORS_ORIGINS=https://your-frontend.example.com,http://localhost:5173
 PORT=3000
 ```
 

@@ -20,7 +20,39 @@ import { asyncHandler, enqueueJob, QueueUnavailableError } from './routes/utils'
 
 export const app = express();
 app.disable('x-powered-by');
-app.use(cors());
+
+const DEFAULT_CORS_ORIGINS = [
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:5173',
+];
+
+function parseAllowedCorsOrigins(raw?: string): string[] {
+  if (!raw) return DEFAULT_CORS_ORIGINS;
+  const parsed: string[] = [];
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol === 'http:' || url.protocol === 'https:') {
+        parsed.push(url.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return parsed.length > 0 ? parsed : DEFAULT_CORS_ORIGINS;
+}
+
+const corsOptions: cors.CorsOptions = {
+  origin: parseAllowedCorsOrigins(process.env.CORS_ORIGINS),
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(cors(corsOptions));
 
 // Normalize accidental double slashes from client baseUrl trailing slashes
 app.use((req, _res, next) => {
