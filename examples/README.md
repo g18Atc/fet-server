@@ -1,58 +1,68 @@
-# Example Timetable Data
+# Example Timetable Data & Full FET Ingestion
 
-Ready-to-run test inputs for the FET Timetabling API:
+Ready-to-run datasets and official `.fet` files for testing the FET Timetabling API end-to-end:
 
-- `small-quick-test.json` — Minimal 2-day, 3-activity JSON payload for fast smoke tests.
-- `university-timetable.json` — 5-day, 6-hour Computer Science department payload (6 teachers, 7 subjects, 4 student cohorts, 5 rooms, 18 activities).
-- `sample-university.fet` — Raw FET v7.0.0 XML generated from `university-timetable.json` for `POST /api/debug/raw-xml`.
+## Datasets
 
-Set `BASE_URL` to either Render or your local server:
+| File | Description |
+| :--- | :--- |
+| `small-quick-test.json` | Minimal 2-day, 3-activity JSON payload for instant smoke tests. |
+| `university-timetable.json` | 5-day, 6-hour CS department payload (6 teachers, 7 subjects, 4 cohorts, 5 rooms, 18 activities). |
+| `full-university-ingestion.json` | **Full FET 7.14.0 Master Ingestion Payload** — exercises `mode`, `randomSeed`, `buildings`, real + virtual rooms (`VROOM-DUAL-LAB`), `activityTags`, `qualifiedSubjects`, 3-level `Year → Group → Subgroup` hierarchy, co-taught & split activities, and all 22 time/space constraint types. |
+| `full-university-ingestion.fet` | Generated FET v7.14.0 XML from `full-university-ingestion.json`. |
+| `official-fet/anna-university-chennai.fet` | Official FET example (India — Anna University Chennai: 54 subjects, 26 teachers, 16 rooms, 164 activities). |
+| `official-fet/batna-university-mechanical.fet` | Official FET example (Algeria — Batna University: full Year/Group/Subgroup hierarchy, buildings, tags, 298 activities, 215 constraints). |
+
+Set `BASE_URL` to Render or your local server:
 
 ```bash
 BASE_URL="https://fet-server-3ke1.onrender.com"
 # BASE_URL="http://localhost:3000"
 ```
 
-## 1. Validate JSON & Preview `.fet` XML (Dry Run)
+## 1. List Built-In & Official Examples
+
+```bash
+curl -s "$BASE_URL/api/examples"
+```
+
+## 2. Run Any Built-In Example Immediately (Stores in Postgres + Redis)
+
+```bash
+# Run the full master dataset
+curl -s -X POST "$BASE_URL/api/examples/full-university-ingestion/run"
+
+# Or run an official FET dataset directly
+curl -s -X POST "$BASE_URL/api/examples/official-anna-university/run?timeLimitSeconds=60"
+```
+
+## 3. Reverse-Engineer Any `.fet` File Into JSON
+
+```bash
+curl -s -X POST "$BASE_URL/api/timetables/import-fet" \
+  -H "Content-Type: application/xml" \
+  --data-binary @examples/official-fet/anna-university-chennai.fet
+```
+
+## 4. Validate or Submit Full Master JSON
 
 ```bash
 curl -s -X POST "$BASE_URL/api/timetables/validate" \
   -H "Content-Type: application/json" \
-  --data-binary @examples/small-quick-test.json
-```
+  --data-binary @examples/full-university-ingestion.json
 
-## 2. Generate Timetable & Store Job in Database (JSON)
-
-```bash
 curl -s -X POST "$BASE_URL/api/timetables/generate" \
   -H "Content-Type: application/json" \
-  --data-binary @examples/university-timetable.json
+  --data-binary @examples/full-university-ingestion.json
 ```
 
-Save the returned `jobId` from the `202 Accepted` response.
-
-## 3. Submit Raw `.fet` XML Directly
-
-```bash
-curl -s -X POST "$BASE_URL/api/debug/raw-xml?timeLimitSeconds=45" \
-  -H "Content-Type: application/xml" \
-  --data-binary @examples/sample-university.fet
-```
-
-## 4. Poll Job Status & Parsed Schedule
+## 5. Poll Job Status & FET Perspective Views
 
 ```bash
 curl -s "$BASE_URL/api/jobs/<jobId>"
-```
-
-## 5. List Stored Jobs
-
-```bash
-curl -s "$BASE_URL/api/jobs?limit=20"
-```
-
-## 6. Delete a Job
-
-```bash
-curl -s -X DELETE "$BASE_URL/api/jobs/<jobId>"
+curl -s "$BASE_URL/api/jobs/<jobId>/views/teachers"
+curl -s "$BASE_URL/api/jobs/<jobId>/views/students"
+curl -s "$BASE_URL/api/jobs/<jobId>/views/rooms"
+curl -s "$BASE_URL/api/jobs/<jobId>/views/days"
+curl -s "$BASE_URL/api/jobs/<jobId>/views/conflicts"
 ```
