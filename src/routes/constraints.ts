@@ -1,0 +1,136 @@
+import { randomUUID } from 'crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { pool } from '../config/db';
+import { mapConstraintRow } from '../services/projectService';
+import {
+  asyncHandler,
+  buildQueryFilters,
+  parseBody,
+  parseUuidParam,
+  registerProjectDeleteRoute,
+  requireProject,
+} from './utils';
+
+export const constraintsRouter = Router();
+
+const CreateConstraintSchema = z.object({
+  category: z.enum(['TIME', 'SPACE']),
+  constraintType: z.string().min(1).max(120),
+  weightPercentage: z.number().min(0).max(100).default(100),
+  active: z.boolean().default(true),
+  payload: z.record(z.unknown()).default({}),
+  comments: z.string().default(''),
+});
+
+const UpdateConstraintSchema = z.object({
+  weightPercentage: z.number().min(0).max(100).optional(),
+  active: z.boolean().optional(),
+  payload: z.record(z.unknown()).optional(),
+  comments: z.string().optional(),
+});
+
+constraintsRouter.get(
+  '/api/projects/:projectId/constraints',
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+
+    let categoryFilter: string | undefined;
+    if (req.query.category) {
+      const cat = String(req.query.category).toUpperCase();
+      if (cat !== 'TIME' && cat !== 'SPACE') {
+        return res.status(400).json({ error: 'category must be TIME or SPACE' });
+      }
+      categoryFilter = cat;
+    }
+
+    const { whereSql, params } = buildQueryFilters('project_id', project.id, [
+      { column: 'category', value: categoryFilter },
+      { column: 'constraint_type', value: req.query.type ? String(req.query.type) : undefined },
+      {
+        column: 'active',
+        value: req.query.active === undefined ? undefined : String(req.query.active).toLowerCase() === 'true',
+      },
+    ]);
+
+    const { rows } = await pool.query(
+      `SELECT * FROM constraints WHERE ${whereSql} ORDER BY category ASC, constraint_type ASC, created_at ASC`,
+      params
+    );
+
+    return res.json({
+      projectId: project.id,
+      count: rows.length,
+      constraints: rows.map((c) => mapConstraintRow(c, true)),
+    });
+  })
+);
+
+constraintsRouter.post(
+  '/api/projects/:projectId/constraints',
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const body = parseBody(CreateConstraintSchema, req.body, res);
+    if (!body) return;
+
+    const { rows } = await pool.query(
+      `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [
+        randomUUID(),
+        project.id,
+        body.category,
+        body.constraintType,
+        body.weightPercentage,
+        body.active,
+        JSON.stringify(body.payload),
+        body.comments,
+      ]
+    );
+
+    return res.status(201).json(mapConstraintRow(rows[0], true));
+  })
+);
+
+constraintsRouter.patch(
+  '/api/projects/:projectId/constraints/:constraintId',
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const constraintId = parseUuidParam(req.params.constraintId, 'constraintId', res);
+    if (!constraintId) return;
+    const body = parseBody(UpdateConstraintSchema, req.body, res);
+    if (!body) return;
+
+    const { rows } = await pool.query(
+      `UPDATE constraints
+       SET weight_percentage = COALESCE($1, weight_percentage),
+           active = COALESCE($2, active),
+           payload = COALESCE($3, payload),
+           comments = COALESCE($4, comments)
+       WHERE id = $5 AND project_id = $6
+       RETURNING *`,
+      [
+        body.weightPercentage ?? null,
+        body.active ?? null,
+        body.payload ? JSON.stringify(body.payload) : null,
+        body.comments ?? null,
+        constraintId,
+        project.id,
+      ]
+    );
+
+    if (rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
+    return res.json(mapConstraintRow(rows[0], false));
+  })
+);
+
+registerProjectDeleteRoute(constraintsRouter, {
+  segment: 'constraints',
+  table: 'constraints',
+  idParam: 'constraintId',
+  label: 'Constraint',
+});

@@ -1,9 +1,10 @@
 import 'dotenv/config';
-import express, { NextFunction, Request, RequestHandler, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { z } from 'zod';
 import { initDb, pool } from './config/db';
 import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, TimetablePayloadSchema } from './xml/schema';
@@ -11,10 +12,55 @@ import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
 import { fetQueue, RandomSeedConfig, startFetWorker } from './worker/fetWorker';
 import { healthRouter } from './routes/health';
+import { fetCatalogRouter } from './routes/fetCatalog';
+import { projectsRouter } from './routes/projects';
+import { entitiesRouter } from './routes/entities';
+import { constraintsRouter } from './routes/constraints';
+import {
+  asyncHandler,
+  buildQueryFilters,
+  enqueueJob,
+  parseBody,
+  parseUuidParam,
+  QueueUnavailableError,
+  withTransaction,
+} from './routes/utils';
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
-app.use(cors());
+
+const DEFAULT_CORS_ORIGINS = [
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:5173',
+];
+
+function parseAllowedCorsOrigins(raw?: string): string[] {
+  if (!raw) return DEFAULT_CORS_ORIGINS;
+  const parsed: string[] = [];
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    try {
+      const url = new URL(trimmed);
+      if (url.protocol === 'http:' || url.protocol === 'https:') {
+        parsed.push(url.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return parsed.length > 0 ? parsed : DEFAULT_CORS_ORIGINS;
+}
+
+const corsOptions: cors.CorsOptions = {
+  origin: parseAllowedCorsOrigins(process.env.CORS_ORIGINS),
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(cors(corsOptions));
 
 // Normalize accidental double slashes from client baseUrl trailing slashes
 app.use((req, _res, next) => {
@@ -25,14 +71,12 @@ app.use((req, _res, next) => {
 });
 
 app.use(express.json({ limit: '10mb' }));
-app.use(express.text({ type: ['application/xml', 'text/xml', 'text/plain'], limit: '10mb' }));
-
-class QueueUnavailableError extends Error {
-  constructor(message = 'Job queue is unavailable (Redis not connected)') {
-    super(message);
-    this.name = 'QueueUnavailableError';
-  }
-}
+app.use(
+  express.text({
+    type: ['application/xml', 'text/xml', 'text/plain', 'text/csv'],
+    limit: '10mb',
+  })
+);
 
 interface ExampleEntry {
   id: string;
@@ -44,7 +88,15 @@ interface ExampleEntry {
   defaultTimeLimitSeconds: number;
 }
 
-const EXAMPLES_REGISTRY: ExampleEntry[] = [
+const OFFICIAL_XML_EXAMPLES: ReadonlyArray<readonly [string, string, string, string, number]> = [
+  ['official-anna-university', 'Anna University Chennai', 'Official FET dataset (54 subjects, 26 teachers, 12 cohorts, 16 rooms, 164 activities, 125 constraints).', 'anna-university-chennai.fet', 60],
+  ['official-batna-university', 'Batna University Mechanical Dept', 'Official FET dataset with full Year/Group/Subgroup hierarchy, buildings, tags, and 215 constraints (298 activities).', 'batna-university-mechanical.fet', 90],
+  ['official-german-virtual-rooms', 'German Secondary School (Virtual Rooms)', 'Official FET dataset featuring virtual rooms, 33 teachers, 38 rooms, 589 activities, and 216 constraints.', 'german-secondary-virtual-rooms.fet', 90],
+  ['official-sharif-university', 'Sharif University', 'Official FET dataset (35 teachers, 9 rooms, 7 activity tags, 136 activities, 189 constraints).', 'sharif-university.fet', 60],
+  ['official-argentina-isj', 'Instituto San Jose (Argentina)', 'Official FET dataset (17 teachers, 6 rooms, 116 activities, 157 constraints).', 'argentina-horario-isj.fet', 60],
+];
+
+export const EXAMPLES_REGISTRY: ExampleEntry[] = [
   {
     id: 'small-quick-test',
     name: 'Quick Smoke Test',
@@ -56,7 +108,8 @@ const EXAMPLES_REGISTRY: ExampleEntry[] = [
   {
     id: 'university-timetable',
     name: 'CS Department Weekly Timetable',
-    description: '5-day, 6-hour university CS schedule (6 teachers, 7 subjects, 4 cohorts, 5 rooms, 18 activities).',
+    description:
+      '5-day, 6-hour university CS schedule (6 teachers, 7 subjects, 4 cohorts, 5 rooms, 18 activities).',
     format: 'json',
     jsonPath: 'examples/university-timetable.json',
     defaultTimeLimitSeconds: 45,
@@ -71,96 +124,84 @@ const EXAMPLES_REGISTRY: ExampleEntry[] = [
     xmlPath: 'examples/full-university-ingestion.fet',
     defaultTimeLimitSeconds: 60,
   },
-  {
-    id: 'official-anna-university',
-    name: 'Official FET Example — Anna University Chennai',
-    description: 'Official FET dataset (54 subjects, 26 teachers, 12 cohorts, 16 rooms, 164 activities, 125 constraints).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/anna-university-chennai.fet',
-    defaultTimeLimitSeconds: 60,
-  },
-  {
-    id: 'official-batna-university',
-    name: 'Official FET Example — Batna University Mechanical Dept',
-    description: 'Official FET dataset with full Year/Group/Subgroup hierarchy, buildings, tags, and 215 constraints (298 activities).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/batna-university-mechanical.fet',
-    defaultTimeLimitSeconds: 90,
-  },
+  ...OFFICIAL_XML_EXAMPLES.map(
+    ([id, name, description, xmlFile, defaultTimeLimitSeconds]): ExampleEntry => ({
+      id,
+      name: `Official FET Example — ${name}`,
+      description,
+      format: 'xml',
+      xmlPath: `examples/official-fet/${xmlFile}`,
+      defaultTimeLimitSeconds,
+    })
+  ),
 ];
+
+const API_DIRECTORY_ENDPOINTS = `
+GET | /health | Liveness probe
+GET | /health/ready | Deep readiness probe
+GET | /api/fet/catalog | FET 7.14.0 engine limits, modes & constraint catalog
+GET | /api/projects | List all timetable projects in Neon DB
+POST | /api/projects | Create project or ingest JSON payload into Neon DB
+POST | /api/projects/import-fet | Import raw .fet XML directly into Neon DB
+GET | /api/projects/:projectId | Get project metadata and entity counts (UUID or slug)
+PATCH | /api/projects/:projectId | Update project institution name, mode, or comments
+DELETE | /api/projects/:projectId | Delete project and all related records
+GET | /api/projects/:projectId/export/fet | Compile Neon DB project into FET 7.14.0 .fet XML
+GET | /api/projects/:projectId/export/json | Export complete project snapshot as JSON
+GET | /api/projects/:projectId/export/csv/:entity | Export teachers|students|subjects|rooms|activities|timetable as CSV
+POST | /api/projects/:projectId/import/csv/:entity | Import CSV into subjects|activity-tags|teachers|rooms|students
+GET | /api/projects/:projectId/statistics | FET Statistics (workload, qualification audit, feasibility checks)
+POST | /api/projects/:projectId/generate | Generate single or multiple timetable variants from Neon DB
+GET | /api/projects/:projectId/jobs | List solver jobs for a project
+GET | /api/projects/:projectId/timetable/latest | Get latest solved timetable for a project
+GET/PUT | /api/projects/:projectId/days | List or replace ordered days
+GET/PUT | /api/projects/:projectId/hours | List or replace ordered hours
+CRUD | /api/projects/:projectId/buildings | Manage campus buildings
+CRUD | /api/projects/:projectId/rooms | Manage real and virtual rooms
+CRUD | /api/projects/:projectId/subjects | Manage subjects
+CRUD | /api/projects/:projectId/activity-tags | Manage activity tags
+CRUD | /api/projects/:projectId/teachers | Manage teachers & qualifiedSubjects
+CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Subgroups
+CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
+CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
+POST | /api/timetables/generate | Stateless JSON -> .fet XML -> queued solver job
+POST | /api/timetables/import-fet | Stateless .fet XML -> JSON reverse-engineering parser
+POST | /api/debug/raw-xml | Enqueue raw .fet XML directly
+GET | /api/examples | List built-in & official FET test datasets
+GET | /api/examples/:exampleId | Inspect built-in example payload & stats
+POST | /api/examples/:exampleId/run | Run built-in example dataset through FET solver
+GET | /api/jobs | List recent jobs
+GET | /api/jobs/:jobId | Get job status and enriched multi-view result
+GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|students|rooms|days|conflicts)
+GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
+POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
+POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
+DELETE | /api/jobs/:jobId | Delete job record and cache
+`
+  .trim()
+  .split('\n')
+  .map((line) => {
+    const [method, endpointPath, summary] = line.split(' | ');
+    return { method, path: endpointPath, summary };
+  });
 
 // Root API directory
 app.get('/', (_req, res) => {
   res.json({
     name: 'fet-timetabling-api',
-    version: '1.0.0',
+    version: '2.0.0',
     status: 'ok',
-    endpoints: [
-      { method: 'GET', path: '/health', summary: 'Liveness probe' },
-      { method: 'GET', path: '/health/ready', summary: 'Deep readiness probe' },
-      { method: 'POST', path: '/api/timetables/validate', summary: 'Validate JSON payload & preview XML' },
-      { method: 'POST', path: '/api/timetables/generate', summary: 'Enqueue JSON timetable job' },
-      { method: 'POST', path: '/api/timetables/import-fet', summary: 'Reverse-engineer .fet XML into structured JSON' },
-      { method: 'POST', path: '/api/debug/raw-xml', summary: 'Enqueue raw .fet XML job' },
-      { method: 'GET', path: '/api/examples', summary: 'List built-in & official FET test datasets' },
-      { method: 'GET', path: '/api/examples/:exampleId', summary: 'Fetch full JSON/XML and parsed stats for an example dataset' },
-      { method: 'POST', path: '/api/examples/:exampleId/run', summary: 'Run built-in example dataset through FET solver and store in DB' },
-      { method: 'GET', path: '/api/jobs', summary: 'List recent jobs' },
-      { method: 'GET', path: '/api/jobs/:jobId', summary: 'Get job status and enriched multi-view result' },
-      { method: 'GET', path: '/api/jobs/:jobId/views/:viewType', summary: 'Get FET perspective view (teachers|students|rooms|days|conflicts)' },
-      { method: 'DELETE', path: '/api/jobs/:jobId', summary: 'Delete job record and cache' },
-    ],
+    endpoints: API_DIRECTORY_ENDPOINTS,
   });
 });
 
-// Mount health endpoints (/health, /health/ready)
+// Mount modular routers
 app.use(healthRouter);
-
-function asyncHandler(
-  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>
-): RequestHandler {
-  return (req, res, next) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
-}
-
-async function enqueueJob(
-  jobId: string,
-  rawXml: string,
-  timeLimitSeconds = 45,
-  randomSeed?: RandomSeedConfig
-) {
-  if (!isRedisReady()) {
-    throw new QueueUnavailableError(
-      'Job queue is unavailable: Redis is not connected (check REDIS_URL)'
-    );
-  }
-
-  await pool.query(
-    `INSERT INTO timetable_jobs (id, status) VALUES ($1, 'PENDING')`,
-    [jobId]
-  );
-
-  try {
-    await withTimeout(
-      fetQueue.add(
-        'solve-timetable',
-        { jobId, rawXml, timeLimitSeconds, randomSeed },
-        { jobId }
-      ),
-      5000,
-      'BullMQ enqueue'
-    );
-  } catch (err: any) {
-    await pool
-      .query(
-        `UPDATE timetable_jobs SET status = 'FAILED', error = $1, updated_at = NOW() WHERE id = $2`,
-        [`Failed to enqueue job: ${err.message || 'Queue error'}`, jobId]
-      )
-      .catch((dbErr) => console.error('Failed to mark unqueued job as FAILED:', dbErr));
-    throw new QueueUnavailableError(`Failed to enqueue job: ${err.message || 'Queue unavailable'}`);
-  }
-}
+app.use(fetCatalogRouter);
+app.use(projectsRouter);
+app.use(entitiesRouter);
+app.use(constraintsRouter);
 
 async function loadExampleData(entry: ExampleEntry) {
   let jsonPayload: unknown = null;
@@ -207,7 +248,12 @@ app.post(
     const jobId = randomUUID();
     const rawXml = buildFetXml(parsed.data);
 
-    await enqueueJob(jobId, rawXml, parsed.data.timeLimitSeconds, parsed.data.randomSeed);
+    await enqueueJob({
+      jobId,
+      rawXml,
+      timeLimitSeconds: parsed.data.timeLimitSeconds,
+      randomSeed: parsed.data.randomSeed,
+    });
 
     return res.status(202).json({
       jobId,
@@ -232,7 +278,7 @@ app.post('/api/timetables/import-fet', (req, res) => {
   }
 });
 
-// 4. Direct Raw .fet XML Test Endpoint (Great for observing XML outputs on Render)
+// 4. Direct Raw .fet XML Test Endpoint
 app.post(
   '/api/debug/raw-xml',
   asyncHandler(async (req, res) => {
@@ -256,7 +302,7 @@ app.post(
     }
 
     const jobId = randomUUID();
-    await enqueueJob(jobId, rawXml, timeLimitSeconds);
+    await enqueueJob({ jobId, rawXml, timeLimitSeconds });
 
     return res.status(202).json({ jobId, status: 'PENDING' });
   })
@@ -296,7 +342,7 @@ app.get(
   })
 );
 
-// 6. Inspect a built-in example dataset (full JSON, .fet XML, and imported breakdown)
+// 6. Inspect a built-in example dataset
 app.get(
   '/api/examples/:exampleId',
   asyncHandler(async (req, res) => {
@@ -321,7 +367,7 @@ app.get(
   })
 );
 
-// 7. Run a built-in example dataset through fet-cl and store in Postgres + Redis
+// 7. Run a built-in example dataset through fet-cl
 app.post(
   '/api/examples/:exampleId/run',
   asyncHandler(async (req, res) => {
@@ -350,12 +396,16 @@ app.post(
         ? (jsonPayload as { randomSeed?: RandomSeedConfig }).randomSeed
         : undefined;
 
+    const projRes = await pool.query(`SELECT id FROM projects WHERE slug = $1`, [entry.id]);
+    const projectId = projRes.rows[0]?.id ?? null;
+
     const jobId = randomUUID();
-    await enqueueJob(jobId, fetXml, timeLimitSeconds, randomSeed);
+    await enqueueJob({ jobId, rawXml: fetXml, projectId, timeLimitSeconds, randomSeed });
 
     return res.status(202).json({
       jobId,
       exampleId: entry.id,
+      projectId,
       status: 'PENDING',
       timeLimitSeconds,
     });
@@ -382,12 +432,12 @@ app.get(
     }
 
     const queryText = statusFilter
-      ? `SELECT id, status, error, created_at, updated_at
+      ? `SELECT id, project_id, status, error, soft_conflict_weight, is_locked, created_at, updated_at
          FROM timetable_jobs
          WHERE status = $1
          ORDER BY created_at DESC
          LIMIT $2`
-      : `SELECT id, status, error, created_at, updated_at
+      : `SELECT id, project_id, status, error, soft_conflict_weight, is_locked, created_at, updated_at
          FROM timetable_jobs
          ORDER BY created_at DESC
          LIMIT $1`;
@@ -399,8 +449,11 @@ app.get(
       count: rows.length,
       jobs: rows.map((row) => ({
         jobId: row.id,
+        projectId: row.project_id,
         status: row.status,
         error: row.error,
+        softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
+        isLocked: row.is_locked,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       })),
@@ -431,7 +484,8 @@ async function fetchJobRecord(jobId: string) {
   }
 
   const { rows } = await pool.query(
-    `SELECT id, status, result, error, created_at, updated_at FROM timetable_jobs WHERE id = $1`,
+    `SELECT id, project_id, status, result, error, soft_conflict_weight, is_locked, created_at, updated_at
+     FROM timetable_jobs WHERE id = $1`,
     [jobId]
   );
 
@@ -451,16 +505,19 @@ async function fetchJobRecord(jobId: string) {
 
   return {
     jobId: row.id as string,
+    projectId: row.project_id as string | null,
     status: row.status as string,
     source: 'postgres' as const,
     result: row.result,
     error: row.error as string | null,
+    softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
+    isLocked: Boolean(row.is_locked),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-// 9. Check Job Status & Retrieve Parsed Output (Non-blocking Redis Cache -> Postgres Fallback)
+// 9. Check Job Status & Retrieve Parsed Output
 app.get(
   '/api/jobs/:jobId',
   asyncHandler(async (req, res) => {
@@ -490,10 +547,7 @@ app.get(
     const viewType = String(req.params.viewType).toLowerCase();
     const allowedViews = ['teachers', 'students', 'rooms', 'days', 'conflicts'] as const;
     if (!allowedViews.includes(viewType as (typeof allowedViews)[number])) {
-      return res.status(400).json({
-        error: 'Invalid viewType',
-        allowed: allowedViews,
-      });
+      return res.status(400).json({ error: 'Invalid viewType', allowed: allowedViews });
     }
 
     const record = await fetchJobRecord(parsedId.data);
@@ -532,24 +586,192 @@ app.get(
       const matched = Object.prototype.hasOwnProperty.call(viewMap, nameFilter)
         ? { [nameFilter]: viewMap[nameFilter] }
         : {};
-      return res.json({
-        jobId: record.jobId,
-        viewType,
-        filter: nameFilter,
-        data: matched,
-      });
+      return res.json({ jobId: record.jobId, viewType, filter: nameFilter, data: matched });
     }
 
+    return res.json({ jobId: record.jobId, viewType, keys: Object.keys(viewMap), data: viewMap });
+  })
+);
+
+// 11. Query normalized PostgreSQL allocations for a solved job
+app.get(
+  '/api/jobs/:jobId/allocations',
+  asyncHandler(async (req, res) => {
+    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
+    if (!parsedId.success) {
+      return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
+    }
+
+    const { whereSql, params } = buildQueryFilters('job_id', parsedId.data, [
+      { column: 'day_name', value: req.query.day ? String(req.query.day) : undefined },
+      { column: 'room_name', value: req.query.room ? String(req.query.room) : undefined },
+      { column: 'building_name', value: req.query.building ? String(req.query.building) : undefined },
+      { column: 'subject_name', value: req.query.subject ? String(req.query.subject) : undefined },
+      { column: 'teachers', value: req.query.teacher, mode: 'jsonb-array' },
+      { column: 'students', value: req.query.student, mode: 'jsonb-array' },
+    ]);
+
+    const { rows } = await pool.query(
+      `SELECT * FROM timetable_allocations WHERE ${whereSql} ORDER BY day_name, hour_name, fet_activity_id`,
+      params
+    );
+
     return res.json({
-      jobId: record.jobId,
-      viewType,
-      keys: Object.keys(viewMap),
-      data: viewMap,
+      jobId: parsedId.data,
+      count: rows.length,
+      allocations: rows.map((r) => ({
+        id: r.id,
+        activityId: r.fet_activity_id,
+        day: r.day_name,
+        hour: r.hour_name,
+        room: r.room_name,
+        building: r.building_name,
+        subject: r.subject_name,
+        teachers: r.teachers,
+        students: r.students,
+        activityTags: r.activity_tags,
+        duration: r.duration,
+        isTimeLocked: r.is_time_locked,
+        isSpaceLocked: r.is_space_locked,
+      })),
     });
   })
 );
 
-// 11. Delete a job record and its cached output
+const LockBodySchema = z.object({
+  activityIds: z.array(z.number().int().positive()).optional(),
+  lockTime: z.boolean().default(true),
+  lockSpace: z.boolean().default(true),
+});
+
+async function insertLockConstraint(
+  client: import('pg').PoolClient,
+  projectId: string,
+  category: 'TIME' | 'SPACE',
+  constraintType: string,
+  payload: Record<string, unknown>,
+  jobId: string
+) {
+  await client.query(
+    `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
+     VALUES ($1, $2, $3, $4, 100, true, $5, $6)`,
+    [randomUUID(), projectId, category, constraintType, JSON.stringify(payload), `Locked from job ${jobId}`]
+  );
+}
+
+// 12. Lock solved placements into project constraints (mirrors FET Timetable -> Lock)
+app.post(
+  '/api/jobs/:jobId/lock',
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const body = parseBody(LockBodySchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const jobRes = await pool.query(
+      `SELECT id, project_id, status FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
+    const job = jobRes.rows[0];
+    if (job.status !== 'DONE') {
+      return res.status(409).json({ error: `Cannot lock job in status ${job.status}` });
+    }
+    if (!job.project_id) {
+      return res.status(400).json({ error: 'Job is not linked to a persisted Neon DB project' });
+    }
+
+    const filterIds = body.activityIds;
+    const allocRes = await pool.query(
+      filterIds && filterIds.length > 0
+        ? `SELECT * FROM timetable_allocations WHERE job_id = $1 AND fet_activity_id = ANY($2::int[])`
+        : `SELECT * FROM timetable_allocations WHERE job_id = $1`,
+      filterIds && filterIds.length > 0 ? [job.id, filterIds] : [job.id]
+    );
+
+    const lockedCount = await withTransaction(async (client) => {
+      let count = 0;
+      for (const row of allocRes.rows) {
+        if (body.lockTime) {
+          await insertLockConstraint(
+            client,
+            job.project_id,
+            'TIME',
+            'ConstraintActivityPreferredStartingTime',
+            {
+              Activity_Id: row.fet_activity_id,
+              Preferred_Day: row.day_name,
+              Preferred_Hour: row.hour_name,
+              Permanently_Locked: true,
+            },
+            job.id
+          );
+        }
+        if (body.lockSpace && row.room_name) {
+          await insertLockConstraint(
+            client,
+            job.project_id,
+            'SPACE',
+            'ConstraintActivityPreferredRoom',
+            {
+              Activity_Id: row.fet_activity_id,
+              Room: row.room_name,
+              Permanently_Locked: true,
+            },
+            job.id
+          );
+        }
+        await client.query(
+          `UPDATE timetable_allocations
+           SET is_time_locked = is_time_locked OR $1,
+               is_space_locked = is_space_locked OR $2
+           WHERE id = $3`,
+          [body.lockTime, body.lockSpace && Boolean(row.room_name), row.id]
+        );
+        count += 1;
+      }
+
+      await client.query(`UPDATE timetable_jobs SET is_locked = true, updated_at = NOW() WHERE id = $1`, [job.id]);
+      return count;
+    });
+
+    return res.json({ jobId: job.id, projectId: job.project_id, lockedActivities: lockedCount });
+  })
+);
+
+// 13. Unlock locked constraints generated from a job (mirrors FET Timetable -> Unlock)
+app.post(
+  '/api/jobs/:jobId/unlock',
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+
+    const jobRes = await pool.query(`SELECT id, project_id FROM timetable_jobs WHERE id = $1`, [jobId]);
+    if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
+    const job = jobRes.rows[0];
+
+    const removedConstraints = await withTransaction(async (client) => {
+      let removed = 0;
+      if (job.project_id) {
+        const delRes = await client.query(
+          `DELETE FROM constraints WHERE project_id = $1 AND comments = $2`,
+          [job.project_id, `Locked from job ${job.id}`]
+        );
+        removed = delRes.rowCount ?? 0;
+      }
+      await client.query(
+        `UPDATE timetable_allocations SET is_time_locked = false, is_space_locked = false WHERE job_id = $1`,
+        [job.id]
+      );
+      await client.query(`UPDATE timetable_jobs SET is_locked = false, updated_at = NOW() WHERE id = $1`, [job.id]);
+      return removed;
+    });
+
+    return res.json({ jobId: job.id, unlocked: true, removedConstraints });
+  })
+);
+
+// 14. Delete a job record and its cached output
 app.delete(
   '/api/jobs/:jobId',
   asyncHandler(async (req, res) => {
@@ -600,6 +822,9 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof QueueUnavailableError) {
     return res.status(503).json({ error: err.message });
   }
+  if (err && err.code === '23505') {
+    return res.status(409).json({ error: 'Duplicate resource already exists', detail: err.detail });
+  }
   console.error('Unhandled API error:', err);
   return res.status(500).json({ error: 'Internal server error' });
 });
@@ -634,7 +859,9 @@ async function bootstrap() {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
-bootstrap().catch((err) => {
-  console.error('Startup failed:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  bootstrap().catch((err) => {
+    console.error('Startup failed:', err);
+    process.exit(1);
+  });
+}

@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are documented in this file.
+
+## [2.0.0] - 2026-12-02
+
+### Added
+- **Official FET 7.14.0 Reverse-Engineering Analysis (`docs/fet-analysis.md`):**
+  - Cataloged official FET limits, modes, desktop UI menus (`fetmainform_template.ui`), and top constraints across all 267 official FET examples.
+- **Complete 13-Table Relational PostgreSQL Schema (`db/schema.sql`, `src/config/db.ts`):**
+  - Added `projects`, `project_days`, `project_hours`, `buildings`, `rooms`, `subjects`, `activity_tags`, `teachers`, `student_sets` (3-level `YEAR -> GROUP -> SUBGROUP` tree), `activities`, `constraints` (lossless storage for all 150+ FET time & space constraint types), and `timetable_allocations`.
+  - Upgraded `timetable_jobs` non-destructively with `project_id`, `random_seed`, `time_limit_seconds`, `soft_conflict_weight`, and `is_locked`.
+  - Enabled automatic SSL detection for Neon DB (`neon.tech` / `sslmode=`) in `src/config/db.ts`.
+- **Full FET UI Parity REST APIs (`src/routes/`):**
+  - **Engine Catalog:** `GET /api/fet/catalog` exposing official FET limits, modes, CSV entities, views, and constraint definitions.
+  - **Projects & File Operations (`src/routes/projects.ts`):** Full project CRUD (`GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/:projectId` by UUID or slug), `POST /api/projects/import-fet`, `GET /api/projects/:projectId/export/fet`, `GET /api/projects/:projectId/export/json`, `GET /api/projects/:projectId/export/csv/:entity`, `POST /api/projects/:projectId/import/csv/:entity`, `GET /api/projects/:projectId/statistics`, `POST /api/projects/:projectId/generate` (single or multiple variants `1..3`), `GET /api/projects/:projectId/jobs`, and `GET /api/projects/:projectId/timetable/latest`.
+  - **FET Data CRUD (`src/routes/entities.ts`):** Complete CRUD for `days`, `hours`, `buildings`, `rooms` (real & virtual), `subjects`, `activity-tags`, `teachers` (`qualifiedSubjects`, `targetNumberOfHours`), `students` (flat list + nested 3-level tree), and `activities` (including FET-style split subactivity creation with automatic `ConstraintMinDaysBetweenActivities`).
+  - **Constraints CRUD (`src/routes/constraints.ts`):** `GET/POST/PATCH/DELETE /api/projects/:projectId/constraints` supporting all FET time and space constraints.
+  - **Allocations & Timetable Lock/Unlock (`src/server.ts`, `src/worker/fetWorker.ts`):** Automatic persistence of solved placements into `timetable_allocations`, query endpoint `GET /api/jobs/:jobId/allocations`, and `POST /api/jobs/:jobId/lock` / `POST /api/jobs/:jobId/unlock`.
+- **Neon DB Data Ingestion (`src/scripts/seedNeon.ts`, `npm run seed:db`):**
+  - Added 3 extra official FET datasets (`german-secondary-virtual-rooms.fet`, `sharif-university.fet`, `argentina-horario-isj.fet`) alongside existing datasets.
+  - Seeded all 8 complete FET projects (3,334 relational records across 11 tables) into Neon PostgreSQL.
+- **Slack CI Notification (`.github/workflows/slack-pr-merged.yml`):**
+  - Automated Slack Block Kit notification on every PR merged to `main`.
+
+### Changed
+- Upgraded `src/xml/fetImporter.ts` to extract all raw `Time_Constraints_List` and `Space_Constraints_List` entries losslessly.
+- Updated `docs/openapi.yml`, `postman/fet-timetabling-api.postman_collection.json`, `docs/api-endpoints-documentation.pdf`, and `README.md` to v2.0.0.
+- Added `409 Conflict` handling for PostgreSQL unique violations (`23505`).
+
+## [1.0.0] - 2026-12-01
+
+### Added
+- Initial Express + TypeScript + BullMQ + Upstash Redis + Neon PostgreSQL + `fet-cl` wrapper server.
+- Full FET 7.14.0 Zod validation schema (`src/xml/schema.ts`), XML serializer (`src/xml/fetSerializer.ts`), `.fet` importer (`src/xml/fetImporter.ts`), and multi-view output parser (`src/xml/fetParser.ts`).
+- Non-sudo `scripts/install-fet.sh` hardened for Render with HTTPS/TLS 1.2+ enforcement, XZ integrity verification, `$XDG_CACHE_HOME` build caching, and Python `tarfile` fallback.
+- Upstash Redis TLS TCP + REST URL/token adapter (`src/config/redis.ts`) with non-blocking PostgreSQL fallback.
+- Health liveness (`GET /health`) and deep readiness (`GET /health/ready`) endpoints.
+- Stateless timetable endpoints, example runner endpoints, Postman v2.1 collection, OpenAPI 3.0.3 YAML for Bruno, and PDF API reference.

@@ -297,7 +297,7 @@
       { "subject": "CS303-Net", "activityTag": "Lab", "rooms": ["CMP-NET-LAB"] }
     ],
     "teacherHomeRooms": [
-      { "teacher": "Dr. David Okafor", "rooms": ["ENG-102", "ENG-204"] }
+      { "teacher": "Dr. Baraka Mgala", "rooms": ["ENG-102", "ENG-204"] }
     ],
     "studentsSetHomeRooms": [
       { "students": "Y4-AI-Track", "rooms": ["ENG-204", "CMP-LAB-1"] }
