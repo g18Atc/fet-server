@@ -1,12 +1,13 @@
 {
   "name": "fet-timetabling-api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "install:fet": "bash scripts/install-fet.sh",
     "build": "npm run install:fet && tsc",
+    "seed:db": "tsc && node dist/scripts/seedNeon.js",
     "start": "node dist/server.js"
   },
   "dependencies": {

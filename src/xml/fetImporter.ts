@@ -64,6 +64,15 @@ export interface ImportedActivity {
   comments?: string;
 }
 
+export interface ImportedConstraint {
+  category: 'TIME' | 'SPACE';
+  constraintType: string;
+  weightPercentage: number;
+  active: boolean;
+  comments: string;
+  payload: Record<string, unknown>;
+}
+
 export interface ImportedFetDocument {
   version: string;
   mode: string;
@@ -78,6 +87,10 @@ export interface ImportedFetDocument {
   teachers: ImportedTeacher[];
   years: ImportedYear[];
   activities: ImportedActivity[];
+  rawConstraints: {
+    time: ImportedConstraint[];
+    space: ImportedConstraint[];
+  };
   constraintSummary: {
     timeConstraints: Record<string, number>;
     spaceConstraints: Record<string, number>;
@@ -112,24 +125,57 @@ function optStr(val: unknown): string | undefined {
   return s.length > 0 ? s : undefined;
 }
 
-function summarizeConstraintList(listObj: Record<string, unknown> | undefined | null): {
+function extractConstraints(
+  listObj: Record<string, unknown> | undefined | null,
+  category: 'TIME' | 'SPACE'
+): {
+  items: ImportedConstraint[];
   counts: Record<string, number>;
   total: number;
 } {
   if (!listObj || typeof listObj !== 'object') {
-    return { counts: {}, total: 0 };
+    return { items: [], counts: {}, total: 0 };
   }
+
+  const items: ImportedConstraint[] = [];
   const counts: Record<string, number> = {};
   let total = 0;
+
   for (const [tag, value] of Object.entries(listObj)) {
     if (tag.startsWith('@_') || tag === '#text') continue;
-    const len = toArray(value).length;
-    if (len > 0) {
-      counts[tag] = len;
-      total += len;
+    const entries = toArray(value);
+    if (entries.length === 0) continue;
+
+    counts[tag] = entries.length;
+    total += entries.length;
+
+    for (const raw of entries) {
+      if (!raw || typeof raw !== 'object') continue;
+      const obj = raw as Record<string, unknown>;
+      const weightNum = Number(obj.Weight_Percentage ?? 100);
+      const active = String(obj.Active ?? 'true').toLowerCase() !== 'false';
+      const comments = optStr(obj.Comments) ?? '';
+
+      const payload: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === 'Weight_Percentage' || k === 'Active' || k === 'Comments' || k.startsWith('@_')) {
+          continue;
+        }
+        payload[k] = v;
+      }
+
+      items.push({
+        category,
+        constraintType: tag,
+        weightPercentage: Number.isFinite(weightNum) ? weightNum : 100,
+        active,
+        comments,
+        payload,
+      });
     }
   }
-  return { counts, total };
+
+  return { items, counts, total };
 }
 
 export function parseFetInputXml(xmlContent: string): ImportedFetDocument {
@@ -241,8 +287,8 @@ export function parseFetInputXml(xmlContent: string): ImportedFetDocument {
     ...(optStr(a?.Comments) ? { comments: optStr(a?.Comments) } : {}),
   }));
 
-  const timeSummary = summarizeConstraintList(fet.Time_Constraints_List);
-  const spaceSummary = summarizeConstraintList(fet.Space_Constraints_List);
+  const timeExtracted = extractConstraints(fet.Time_Constraints_List, 'TIME');
+  const spaceExtracted = extractConstraints(fet.Space_Constraints_List, 'SPACE');
 
   return {
     version: String(fet['@_version'] ?? 'unknown'),
@@ -258,11 +304,15 @@ export function parseFetInputXml(xmlContent: string): ImportedFetDocument {
     teachers,
     years,
     activities,
+    rawConstraints: {
+      time: timeExtracted.items,
+      space: spaceExtracted.items,
+    },
     constraintSummary: {
-      timeConstraints: timeSummary.counts,
-      spaceConstraints: spaceSummary.counts,
-      totalTimeConstraints: timeSummary.total,
-      totalSpaceConstraints: spaceSummary.total,
+      timeConstraints: timeExtracted.counts,
+      spaceConstraints: spaceExtracted.counts,
+      totalTimeConstraints: timeExtracted.total,
+      totalSpaceConstraints: spaceExtracted.total,
     },
     stats: {
       daysCount: days.length,

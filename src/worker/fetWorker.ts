@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
+import { persistSolvedAllocations } from '../services/projectService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import {
   buildEnrichedTimetable,
@@ -28,6 +29,7 @@ export interface RandomSeedConfig {
 
 export interface FetJobData {
   jobId: string;
+  projectId?: string;
   rawXml: string;
   timeLimitSeconds?: number;
   randomSeed?: RandomSeedConfig;
@@ -205,7 +207,7 @@ export function startFetWorker() {
   const worker = new Worker<FetJobData, FetJobResult>(
     FET_QUEUE_NAME,
     async (job: Job<FetJobData, FetJobResult>) => {
-      const { jobId, rawXml, timeLimitSeconds = 45, randomSeed } = job.data;
+      const { jobId, projectId, rawXml, timeLimitSeconds = 45, randomSeed } = job.data;
       const workDir = path.join(os.tmpdir(), 'fet_jobs', jobId);
       const inputFile = path.join(workDir, 'input.fet');
       const outputDir = path.join(workDir, 'out');
@@ -250,9 +252,19 @@ export function startFetWorker() {
         };
 
         await pool.query(
-          `UPDATE timetable_jobs SET status = 'DONE', result = $1, error = NULL, updated_at = NOW() WHERE id = $2`,
-          [JSON.stringify(resultPayload), jobId]
+          `UPDATE timetable_jobs
+           SET status = 'DONE',
+               result = $1,
+               soft_conflict_weight = $2,
+               error = NULL,
+               updated_at = NOW()
+           WHERE id = $3`,
+          [JSON.stringify(resultPayload), enriched.summary.softConflictWeight, jobId]
         );
+
+        await persistSolvedAllocations(jobId, projectId, enriched.schedule).catch((allocErr) => {
+          console.warn(`Failed to persist normalized allocations for job ${jobId}:`, allocErr);
+        });
 
         // Cache completed timetable in Redis for 24 hours (best-effort)
         if (isRedisReady()) {
