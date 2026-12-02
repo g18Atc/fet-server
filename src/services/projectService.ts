@@ -575,83 +575,105 @@ export async function loadProjectSnapshot(projectId: string) {
       name: h.name,
       longName: h.long_name,
     })),
-    buildings: buildingsRes.rows.map((b) => ({
-      id: b.id,
-      name: b.name,
-      longName: b.long_name,
-      code: b.code,
-      comments: b.comments,
-    })),
-    rooms: roomsRes.rows.map((r) => ({
-      id: r.id,
-      buildingId: r.building_id,
-      buildingName: r.building_name,
-      name: r.name,
-      longName: r.long_name,
-      code: r.code,
-      capacity: r.capacity,
-      virtual: r.is_virtual,
-      setsOfRealRooms: r.sets_of_real_rooms,
-      comments: r.comments,
-    })),
-    subjects: subjectsRes.rows.map((s) => ({
-      id: s.id,
-      name: s.name,
-      longName: s.long_name,
-      code: s.code,
-      comments: s.comments,
-    })),
-    activityTags: tagsRes.rows.map((t) => ({
-      id: t.id,
-      name: t.name,
-      longName: t.long_name,
-      printable: t.printable,
-      comments: t.comments,
-    })),
-    teachers: teachersRes.rows.map((t) => ({
-      id: t.id,
-      name: t.name,
-      longName: t.long_name,
-      code: t.code,
-      targetNumberOfHours: t.target_number_of_hours,
-      qualifiedSubjects: t.qualified_subjects,
-      comments: t.comments,
-    })),
-    studentSets: studentsRes.rows.map((s) => ({
-      id: s.id,
-      parentId: s.parent_id,
-      level: s.level,
-      name: s.name,
-      longName: s.long_name,
-      numberOfStudents: s.number_of_students,
-      comments: s.comments,
-    })),
+    buildings: buildingsRes.rows.map(mapNamedCodeRow),
+    rooms: roomsRes.rows.map(mapRoomRow),
+    subjects: subjectsRes.rows.map(mapNamedCodeRow),
+    activityTags: tagsRes.rows.map(mapActivityTagRow),
+    teachers: teachersRes.rows.map(mapTeacherRow),
+    studentSets: studentsRes.rows.map(mapStudentRow),
     studentTree: yearsTree,
-    activities: activitiesRes.rows.map((a) => ({
-      id: a.id,
-      fetActivityId: a.fet_activity_id,
-      activityGroupId: a.activity_group_id,
-      subject: a.subject_name,
-      teachers: a.teachers,
-      students: a.students,
-      activityTags: a.activity_tags,
-      duration: a.duration,
-      totalDuration: a.total_duration,
-      numberOfStudents: a.number_of_students,
-      active: a.active,
-      comments: a.comments,
-    })),
-    constraints: constraintsRes.rows.map((c) => ({
-      id: c.id,
-      category: c.category as 'TIME' | 'SPACE',
-      constraintType: c.constraint_type,
-      weightPercentage: Number(c.weight_percentage),
-      active: c.active,
-      payload: c.payload,
-      comments: c.comments,
-      createdAt: c.created_at,
-    })),
+    activities: activitiesRes.rows.map(mapActivityRow),
+    constraints: constraintsRes.rows.map((c) => mapConstraintRow(c, true)),
   };
+}
+
+export function mapNamedCodeRow(row: any) {
+  return {
+    id: row.id,
+    name: row.name,
+    longName: row.long_name,
+    code: row.code,
+    comments: row.comments,
+  };
+}
+
+export function mapRoomRow(r: any) {
+  return {
+    id: r.id,
+    buildingId: r.building_id,
+    buildingName: r.building_name,
+    name: r.name,
+    longName: r.long_name,
+    code: r.code,
+    capacity: r.capacity,
+    virtual: r.is_virtual,
+    setsOfRealRooms: r.sets_of_real_rooms,
+    comments: r.comments,
+  };
+}
+
+export function mapActivityTagRow(t: any) {
+  return {
+    id: t.id,
+    name: t.name,
+    longName: t.long_name,
+    printable: t.printable,
+    comments: t.comments,
+  };
+}
+
+export function mapTeacherRow(t: any) {
+  return {
+    id: t.id,
+    name: t.name,
+    longName: t.long_name,
+    code: t.code,
+    targetNumberOfHours: t.target_number_of_hours,
+    qualifiedSubjects: t.qualified_subjects,
+    comments: t.comments,
+  };
+}
+
+export function mapStudentRow(s: any) {
+  return {
+    id: s.id,
+    parentId: s.parent_id,
+    level: s.level,
+    name: s.name,
+    longName: s.long_name,
+    numberOfStudents: s.number_of_students,
+    comments: s.comments,
+  };
+}
+
+export function mapActivityRow(a: any) {
+  return {
+    id: a.id,
+    fetActivityId: a.fet_activity_id,
+    activityGroupId: a.activity_group_id,
+    subject: a.subject_name,
+    teachers: a.teachers,
+    students: a.students,
+    activityTags: a.activity_tags,
+    duration: a.duration,
+    totalDuration: a.total_duration,
+    numberOfStudents: a.number_of_students,
+    active: a.active,
+    comments: a.comments,
+  };
+}
+
+export function mapConstraintRow(c: any, includeCreatedAt = true) {
+  const base = {
+    id: c.id,
+    category: c.category as 'TIME' | 'SPACE',
+    constraintType: c.constraint_type,
+    weightPercentage: Number(c.weight_percentage),
+    active: c.active,
+    payload: c.payload,
+    comments: c.comments,
+  };
+  return includeCreatedAt ? { ...base, createdAt: c.created_at } : base;
 }
 
 export async function compileProjectToFetXml(projectId: string): Promise<string | null> {

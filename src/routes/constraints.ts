@@ -2,9 +2,15 @@ import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
-import { resolveProject } from '../services/projectService';
-import { JobIdParamSchema } from '../xml/schema';
-import { asyncHandler } from './utils';
+import { mapConstraintRow } from '../services/projectService';
+import {
+  asyncHandler,
+  buildQueryFilters,
+  parseBody,
+  parseUuidParam,
+  registerProjectDeleteRoute,
+  requireProject,
+} from './utils';
 
 export const constraintsRouter = Router();
 
@@ -27,49 +33,36 @@ const UpdateConstraintSchema = z.object({
 constraintsRouter.get(
   '/api/projects/:projectId/constraints',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const project = await requireProject(req, res);
+    if (!project) return;
 
-    const clauses: string[] = ['project_id = $1'];
-    const params: unknown[] = [project.id];
-
+    let categoryFilter: string | undefined;
     if (req.query.category) {
       const cat = String(req.query.category).toUpperCase();
       if (cat !== 'TIME' && cat !== 'SPACE') {
         return res.status(400).json({ error: 'category must be TIME or SPACE' });
       }
-      params.push(cat);
-      clauses.push(`category = $${params.length}`);
+      categoryFilter = cat;
     }
 
-    if (req.query.type) {
-      params.push(String(req.query.type));
-      clauses.push(`constraint_type = $${params.length}`);
-    }
-
-    if (req.query.active !== undefined) {
-      params.push(String(req.query.active).toLowerCase() === 'true');
-      clauses.push(`active = $${params.length}`);
-    }
+    const { whereSql, params } = buildQueryFilters('project_id', project.id, [
+      { column: 'category', value: categoryFilter },
+      { column: 'constraint_type', value: req.query.type ? String(req.query.type) : undefined },
+      {
+        column: 'active',
+        value: req.query.active === undefined ? undefined : String(req.query.active).toLowerCase() === 'true',
+      },
+    ]);
 
     const { rows } = await pool.query(
-      `SELECT * FROM constraints WHERE ${clauses.join(' AND ')} ORDER BY category ASC, constraint_type ASC, created_at ASC`,
+      `SELECT * FROM constraints WHERE ${whereSql} ORDER BY category ASC, constraint_type ASC, created_at ASC`,
       params
     );
 
     return res.json({
       projectId: project.id,
       count: rows.length,
-      constraints: rows.map((c) => ({
-        id: c.id,
-        category: c.category,
-        constraintType: c.constraint_type,
-        weightPercentage: Number(c.weight_percentage),
-        active: c.active,
-        payload: c.payload,
-        comments: c.comments,
-        createdAt: c.created_at,
-      })),
+      constraints: rows.map((c) => mapConstraintRow(c, true)),
     });
   })
 );
@@ -77,58 +70,40 @@ constraintsRouter.get(
 constraintsRouter.post(
   '/api/projects/:projectId/constraints',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const body = parseBody(CreateConstraintSchema, req.body, res);
+    if (!body) return;
 
-    const parsed = CreateConstraintSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-    }
-
-    const id = randomUUID();
     const { rows } = await pool.query(
       `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
       [
-        id,
+        randomUUID(),
         project.id,
-        parsed.data.category,
-        parsed.data.constraintType,
-        parsed.data.weightPercentage,
-        parsed.data.active,
-        JSON.stringify(parsed.data.payload),
-        parsed.data.comments,
+        body.category,
+        body.constraintType,
+        body.weightPercentage,
+        body.active,
+        JSON.stringify(body.payload),
+        body.comments,
       ]
     );
 
-    const c = rows[0];
-    return res.status(201).json({
-      id: c.id,
-      category: c.category,
-      constraintType: c.constraint_type,
-      weightPercentage: Number(c.weight_percentage),
-      active: c.active,
-      payload: c.payload,
-      comments: c.comments,
-      createdAt: c.created_at,
-    });
+    return res.status(201).json(mapConstraintRow(rows[0], true));
   })
 );
 
 constraintsRouter.patch(
   '/api/projects/:projectId/constraints/:constraintId',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-
-    const parsedId = JobIdParamSchema.safeParse(req.params.constraintId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid constraintId UUID' });
-
-    const parsed = UpdateConstraintSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-    }
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const constraintId = parseUuidParam(req.params.constraintId, 'constraintId', res);
+    if (!constraintId) return;
+    const body = parseBody(UpdateConstraintSchema, req.body, res);
+    if (!body) return;
 
     const { rows } = await pool.query(
       `UPDATE constraints
@@ -139,44 +114,23 @@ constraintsRouter.patch(
        WHERE id = $5 AND project_id = $6
        RETURNING *`,
       [
-        parsed.data.weightPercentage ?? null,
-        parsed.data.active ?? null,
-        parsed.data.payload ? JSON.stringify(parsed.data.payload) : null,
-        parsed.data.comments ?? null,
-        parsedId.data,
+        body.weightPercentage ?? null,
+        body.active ?? null,
+        body.payload ? JSON.stringify(body.payload) : null,
+        body.comments ?? null,
+        constraintId,
         project.id,
       ]
     );
 
     if (rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
-    const c = rows[0];
-    return res.json({
-      id: c.id,
-      category: c.category,
-      constraintType: c.constraint_type,
-      weightPercentage: Number(c.weight_percentage),
-      active: c.active,
-      payload: c.payload,
-      comments: c.comments,
-    });
+    return res.json(mapConstraintRow(rows[0], false));
   })
 );
 
-constraintsRouter.delete(
-  '/api/projects/:projectId/constraints/:constraintId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-
-    const parsedId = JobIdParamSchema.safeParse(req.params.constraintId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid constraintId UUID' });
-
-    const { rows } = await pool.query(
-      `DELETE FROM constraints WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
-
-    return res.json({ deleted: true, constraintId: parsedId.data });
-  })
-);
+registerProjectDeleteRoute(constraintsRouter, {
+  segment: 'constraints',
+  table: 'constraints',
+  idParam: 'constraintId',
+  label: 'Constraint',
+});

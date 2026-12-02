@@ -16,7 +16,15 @@ import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
 import { entitiesRouter } from './routes/entities';
 import { constraintsRouter } from './routes/constraints';
-import { asyncHandler, enqueueJob, QueueUnavailableError } from './routes/utils';
+import {
+  asyncHandler,
+  buildQueryFilters,
+  enqueueJob,
+  parseBody,
+  parseUuidParam,
+  QueueUnavailableError,
+  withTransaction,
+} from './routes/utils';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -80,6 +88,14 @@ interface ExampleEntry {
   defaultTimeLimitSeconds: number;
 }
 
+const OFFICIAL_XML_EXAMPLES: ReadonlyArray<readonly [string, string, string, string, number]> = [
+  ['official-anna-university', 'Anna University Chennai', 'Official FET dataset (54 subjects, 26 teachers, 12 cohorts, 16 rooms, 164 activities, 125 constraints).', 'anna-university-chennai.fet', 60],
+  ['official-batna-university', 'Batna University Mechanical Dept', 'Official FET dataset with full Year/Group/Subgroup hierarchy, buildings, tags, and 215 constraints (298 activities).', 'batna-university-mechanical.fet', 90],
+  ['official-german-virtual-rooms', 'German Secondary School (Virtual Rooms)', 'Official FET dataset featuring virtual rooms, 33 teachers, 38 rooms, 589 activities, and 216 constraints.', 'german-secondary-virtual-rooms.fet', 90],
+  ['official-sharif-university', 'Sharif University', 'Official FET dataset (35 teachers, 9 rooms, 7 activity tags, 136 activities, 189 constraints).', 'sharif-university.fet', 60],
+  ['official-argentina-isj', 'Instituto San Jose (Argentina)', 'Official FET dataset (17 teachers, 6 rooms, 116 activities, 157 constraints).', 'argentina-horario-isj.fet', 60],
+];
+
 export const EXAMPLES_REGISTRY: ExampleEntry[] = [
   {
     id: 'small-quick-test',
@@ -108,52 +124,67 @@ export const EXAMPLES_REGISTRY: ExampleEntry[] = [
     xmlPath: 'examples/full-university-ingestion.fet',
     defaultTimeLimitSeconds: 60,
   },
-  {
-    id: 'official-anna-university',
-    name: 'Official FET Example — Anna University Chennai',
-    description:
-      'Official FET dataset (54 subjects, 26 teachers, 12 cohorts, 16 rooms, 164 activities, 125 constraints).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/anna-university-chennai.fet',
-    defaultTimeLimitSeconds: 60,
-  },
-  {
-    id: 'official-batna-university',
-    name: 'Official FET Example — Batna University Mechanical Dept',
-    description:
-      'Official FET dataset with full Year/Group/Subgroup hierarchy, buildings, tags, and 215 constraints (298 activities).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/batna-university-mechanical.fet',
-    defaultTimeLimitSeconds: 90,
-  },
-  {
-    id: 'official-german-virtual-rooms',
-    name: 'Official FET Example — German Secondary School (Virtual Rooms)',
-    description:
-      'Official FET dataset featuring virtual rooms, 33 teachers, 38 rooms, 589 activities, and 216 constraints.',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/german-secondary-virtual-rooms.fet',
-    defaultTimeLimitSeconds: 90,
-  },
-  {
-    id: 'official-sharif-university',
-    name: 'Official FET Example — Sharif University',
-    description:
-      'Official FET dataset (35 teachers, 9 rooms, 7 activity tags, 136 activities, 189 constraints).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/sharif-university.fet',
-    defaultTimeLimitSeconds: 60,
-  },
-  {
-    id: 'official-argentina-isj',
-    name: 'Official FET Example — Instituto San Jose (Argentina)',
-    description:
-      'Official FET dataset (17 teachers, 6 rooms, 116 activities, 157 constraints).',
-    format: 'xml',
-    xmlPath: 'examples/official-fet/argentina-horario-isj.fet',
-    defaultTimeLimitSeconds: 60,
-  },
+  ...OFFICIAL_XML_EXAMPLES.map(
+    ([id, name, description, xmlFile, defaultTimeLimitSeconds]): ExampleEntry => ({
+      id,
+      name: `Official FET Example — ${name}`,
+      description,
+      format: 'xml',
+      xmlPath: `examples/official-fet/${xmlFile}`,
+      defaultTimeLimitSeconds,
+    })
+  ),
 ];
+
+const API_DIRECTORY_ENDPOINTS = `
+GET | /health | Liveness probe
+GET | /health/ready | Deep readiness probe
+GET | /api/fet/catalog | FET 7.14.0 engine limits, modes & constraint catalog
+GET | /api/projects | List all timetable projects in Neon DB
+POST | /api/projects | Create project or ingest JSON payload into Neon DB
+POST | /api/projects/import-fet | Import raw .fet XML directly into Neon DB
+GET | /api/projects/:projectId | Get project metadata and entity counts (UUID or slug)
+PATCH | /api/projects/:projectId | Update project institution name, mode, or comments
+DELETE | /api/projects/:projectId | Delete project and all related records
+GET | /api/projects/:projectId/export/fet | Compile Neon DB project into FET 7.14.0 .fet XML
+GET | /api/projects/:projectId/export/json | Export complete project snapshot as JSON
+GET | /api/projects/:projectId/export/csv/:entity | Export teachers|students|subjects|rooms|activities|timetable as CSV
+POST | /api/projects/:projectId/import/csv/:entity | Import CSV into subjects|activity-tags|teachers|rooms|students
+GET | /api/projects/:projectId/statistics | FET Statistics (workload, qualification audit, feasibility checks)
+POST | /api/projects/:projectId/generate | Generate single or multiple timetable variants from Neon DB
+GET | /api/projects/:projectId/jobs | List solver jobs for a project
+GET | /api/projects/:projectId/timetable/latest | Get latest solved timetable for a project
+GET/PUT | /api/projects/:projectId/days | List or replace ordered days
+GET/PUT | /api/projects/:projectId/hours | List or replace ordered hours
+CRUD | /api/projects/:projectId/buildings | Manage campus buildings
+CRUD | /api/projects/:projectId/rooms | Manage real and virtual rooms
+CRUD | /api/projects/:projectId/subjects | Manage subjects
+CRUD | /api/projects/:projectId/activity-tags | Manage activity tags
+CRUD | /api/projects/:projectId/teachers | Manage teachers & qualifiedSubjects
+CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Subgroups
+CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
+CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
+POST | /api/timetables/generate | Stateless JSON -> .fet XML -> queued solver job
+POST | /api/timetables/import-fet | Stateless .fet XML -> JSON reverse-engineering parser
+POST | /api/debug/raw-xml | Enqueue raw .fet XML directly
+GET | /api/examples | List built-in & official FET test datasets
+GET | /api/examples/:exampleId | Inspect built-in example payload & stats
+POST | /api/examples/:exampleId/run | Run built-in example dataset through FET solver
+GET | /api/jobs | List recent jobs
+GET | /api/jobs/:jobId | Get job status and enriched multi-view result
+GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|students|rooms|days|conflicts)
+GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
+POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
+POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
+DELETE | /api/jobs/:jobId | Delete job record and cache
+`
+  .trim()
+  .split('\n')
+  .map((line) => {
+    const [method, endpointPath, summary] = line.split(' | ');
+    return { method, path: endpointPath, summary };
+  });
 
 // Root API directory
 app.get('/', (_req, res) => {
@@ -161,49 +192,7 @@ app.get('/', (_req, res) => {
     name: 'fet-timetabling-api',
     version: '2.0.0',
     status: 'ok',
-    endpoints: [
-      { method: 'GET', path: '/health', summary: 'Liveness probe' },
-      { method: 'GET', path: '/health/ready', summary: 'Deep readiness probe' },
-      { method: 'GET', path: '/api/fet/catalog', summary: 'FET 7.14.0 engine limits, modes & constraint catalog' },
-      { method: 'GET', path: '/api/projects', summary: 'List all timetable projects in Neon DB' },
-      { method: 'POST', path: '/api/projects', summary: 'Create project or ingest JSON payload into Neon DB' },
-      { method: 'POST', path: '/api/projects/import-fet', summary: 'Import raw .fet XML directly into Neon DB' },
-      { method: 'GET', path: '/api/projects/:projectId', summary: 'Get project metadata and entity counts (UUID or slug)' },
-      { method: 'PATCH', path: '/api/projects/:projectId', summary: 'Update project institution name, mode, or comments' },
-      { method: 'DELETE', path: '/api/projects/:projectId', summary: 'Delete project and all related records' },
-      { method: 'GET', path: '/api/projects/:projectId/export/fet', summary: 'Compile Neon DB project into FET 7.14.0 .fet XML' },
-      { method: 'GET', path: '/api/projects/:projectId/export/json', summary: 'Export complete project snapshot as JSON' },
-      { method: 'GET', path: '/api/projects/:projectId/export/csv/:entity', summary: 'Export teachers|students|subjects|rooms|activities|timetable as CSV' },
-      { method: 'POST', path: '/api/projects/:projectId/import/csv/:entity', summary: 'Import CSV into subjects|activity-tags|teachers|rooms|students' },
-      { method: 'GET', path: '/api/projects/:projectId/statistics', summary: 'FET Statistics (workload, qualification audit, feasibility checks)' },
-      { method: 'POST', path: '/api/projects/:projectId/generate', summary: 'Generate single or multiple timetable variants from Neon DB' },
-      { method: 'GET', path: '/api/projects/:projectId/jobs', summary: 'List solver jobs for a project' },
-      { method: 'GET', path: '/api/projects/:projectId/timetable/latest', summary: 'Get latest solved timetable for a project' },
-      { method: 'GET/PUT', path: '/api/projects/:projectId/days', summary: 'List or replace ordered days' },
-      { method: 'GET/PUT', path: '/api/projects/:projectId/hours', summary: 'List or replace ordered hours' },
-      { method: 'CRUD', path: '/api/projects/:projectId/buildings', summary: 'Manage campus buildings' },
-      { method: 'CRUD', path: '/api/projects/:projectId/rooms', summary: 'Manage real and virtual rooms' },
-      { method: 'CRUD', path: '/api/projects/:projectId/subjects', summary: 'Manage subjects' },
-      { method: 'CRUD', path: '/api/projects/:projectId/activity-tags', summary: 'Manage activity tags' },
-      { method: 'CRUD', path: '/api/projects/:projectId/teachers', summary: 'Manage teachers & qualifiedSubjects' },
-      { method: 'CRUD', path: '/api/projects/:projectId/students', summary: 'Manage 3-level Years -> Groups -> Subgroups' },
-      { method: 'CRUD', path: '/api/projects/:projectId/activities', summary: 'Manage activities & split subactivities' },
-      { method: 'CRUD', path: '/api/projects/:projectId/constraints', summary: 'Manage all FET time & space constraints' },
-      { method: 'POST', path: '/api/timetables/validate', summary: 'Stateless JSON validation & .fet XML preview' },
-      { method: 'POST', path: '/api/timetables/generate', summary: 'Stateless JSON -> .fet XML -> queued solver job' },
-      { method: 'POST', path: '/api/timetables/import-fet', summary: 'Stateless .fet XML -> JSON reverse-engineering parser' },
-      { method: 'POST', path: '/api/debug/raw-xml', summary: 'Enqueue raw .fet XML directly' },
-      { method: 'GET', path: '/api/examples', summary: 'List built-in & official FET test datasets' },
-      { method: 'GET', path: '/api/examples/:exampleId', summary: 'Inspect built-in example payload & stats' },
-      { method: 'POST', path: '/api/examples/:exampleId/run', summary: 'Run built-in example dataset through FET solver' },
-      { method: 'GET', path: '/api/jobs', summary: 'List recent jobs' },
-      { method: 'GET', path: '/api/jobs/:jobId', summary: 'Get job status and enriched multi-view result' },
-      { method: 'GET', path: '/api/jobs/:jobId/views/:viewType', summary: 'Get FET perspective view (teachers|students|rooms|days|conflicts)' },
-      { method: 'GET', path: '/api/jobs/:jobId/allocations', summary: 'Query normalized solved placements from PostgreSQL' },
-      { method: 'POST', path: '/api/jobs/:jobId/lock', summary: 'Lock solved activities in time/space (FET Lock)' },
-      { method: 'POST', path: '/api/jobs/:jobId/unlock', summary: 'Unlock locked activities (FET Unlock)' },
-      { method: 'DELETE', path: '/api/jobs/:jobId', summary: 'Delete job record and cache' },
-    ],
+    endpoints: API_DIRECTORY_ENDPOINTS,
   });
 });
 
@@ -613,36 +602,17 @@ app.get(
       return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
     }
 
-    const clauses = ['job_id = $1'];
-    const params: unknown[] = [parsedId.data];
-
-    if (req.query.day) {
-      params.push(String(req.query.day));
-      clauses.push(`day_name = $${params.length}`);
-    }
-    if (req.query.room) {
-      params.push(String(req.query.room));
-      clauses.push(`room_name = $${params.length}`);
-    }
-    if (req.query.building) {
-      params.push(String(req.query.building));
-      clauses.push(`building_name = $${params.length}`);
-    }
-    if (req.query.subject) {
-      params.push(String(req.query.subject));
-      clauses.push(`subject_name = $${params.length}`);
-    }
-    if (req.query.teacher) {
-      params.push(JSON.stringify([String(req.query.teacher)]));
-      clauses.push(`teachers @> $${params.length}::jsonb`);
-    }
-    if (req.query.student) {
-      params.push(JSON.stringify([String(req.query.student)]));
-      clauses.push(`students @> $${params.length}::jsonb`);
-    }
+    const { whereSql, params } = buildQueryFilters('job_id', parsedId.data, [
+      { column: 'day_name', value: req.query.day ? String(req.query.day) : undefined },
+      { column: 'room_name', value: req.query.room ? String(req.query.room) : undefined },
+      { column: 'building_name', value: req.query.building ? String(req.query.building) : undefined },
+      { column: 'subject_name', value: req.query.subject ? String(req.query.subject) : undefined },
+      { column: 'teachers', value: req.query.teacher, mode: 'jsonb-array' },
+      { column: 'students', value: req.query.student, mode: 'jsonb-array' },
+    ]);
 
     const { rows } = await pool.query(
-      `SELECT * FROM timetable_allocations WHERE ${clauses.join(' AND ')} ORDER BY day_name, hour_name, fet_activity_id`,
+      `SELECT * FROM timetable_allocations WHERE ${whereSql} ORDER BY day_name, hour_name, fet_activity_id`,
       params
     );
 
@@ -674,21 +644,33 @@ const LockBodySchema = z.object({
   lockSpace: z.boolean().default(true),
 });
 
+async function insertLockConstraint(
+  client: import('pg').PoolClient,
+  projectId: string,
+  category: 'TIME' | 'SPACE',
+  constraintType: string,
+  payload: Record<string, unknown>,
+  jobId: string
+) {
+  await client.query(
+    `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
+     VALUES ($1, $2, $3, $4, 100, true, $5, $6)`,
+    [randomUUID(), projectId, category, constraintType, JSON.stringify(payload), `Locked from job ${jobId}`]
+  );
+}
+
 // 12. Lock solved placements into project constraints (mirrors FET Timetable -> Lock)
 app.post(
   '/api/jobs/:jobId/lock',
   asyncHandler(async (req, res) => {
-    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid jobId UUID' });
-
-    const parsedBody = LockBodySchema.safeParse(req.body ?? {});
-    if (!parsedBody.success) {
-      return res.status(400).json({ error: 'Validation failed', details: parsedBody.error.flatten() });
-    }
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const body = parseBody(LockBodySchema, req.body ?? {}, res);
+    if (!body) return;
 
     const jobRes = await pool.query(
       `SELECT id, project_id, status FROM timetable_jobs WHERE id = $1`,
-      [parsedId.data]
+      [jobId]
     );
     if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
     const job = jobRes.rows[0];
@@ -699,7 +681,7 @@ app.post(
       return res.status(400).json({ error: 'Job is not linked to a persisted Neon DB project' });
     }
 
-    const filterIds = parsedBody.data.activityIds;
+    const filterIds = body.activityIds;
     const allocRes = await pool.query(
       filterIds && filterIds.length > 0
         ? `SELECT * FROM timetable_allocations WHERE job_id = $1 AND fet_activity_id = ANY($2::int[])`
@@ -707,42 +689,36 @@ app.post(
       filterIds && filterIds.length > 0 ? [job.id, filterIds] : [job.id]
     );
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      let lockedCount = 0;
+    const lockedCount = await withTransaction(async (client) => {
+      let count = 0;
       for (const row of allocRes.rows) {
-        if (parsedBody.data.lockTime) {
-          await client.query(
-            `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
-             VALUES ($1, $2, 'TIME', 'ConstraintActivityPreferredStartingTime', 100, true, $3, $4)`,
-            [
-              randomUUID(),
-              job.project_id,
-              JSON.stringify({
-                Activity_Id: row.fet_activity_id,
-                Preferred_Day: row.day_name,
-                Preferred_Hour: row.hour_name,
-                Permanently_Locked: true,
-              }),
-              `Locked from job ${job.id}`,
-            ]
+        if (body.lockTime) {
+          await insertLockConstraint(
+            client,
+            job.project_id,
+            'TIME',
+            'ConstraintActivityPreferredStartingTime',
+            {
+              Activity_Id: row.fet_activity_id,
+              Preferred_Day: row.day_name,
+              Preferred_Hour: row.hour_name,
+              Permanently_Locked: true,
+            },
+            job.id
           );
         }
-        if (parsedBody.data.lockSpace && row.room_name) {
-          await client.query(
-            `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
-             VALUES ($1, $2, 'SPACE', 'ConstraintActivityPreferredRoom', 100, true, $3, $4)`,
-            [
-              randomUUID(),
-              job.project_id,
-              JSON.stringify({
-                Activity_Id: row.fet_activity_id,
-                Room: row.room_name,
-                Permanently_Locked: true,
-              }),
-              `Locked from job ${job.id}`,
-            ]
+        if (body.lockSpace && row.room_name) {
+          await insertLockConstraint(
+            client,
+            job.project_id,
+            'SPACE',
+            'ConstraintActivityPreferredRoom',
+            {
+              Activity_Id: row.fet_activity_id,
+              Room: row.room_name,
+              Permanently_Locked: true,
+            },
+            job.id
           );
         }
         await client.query(
@@ -750,20 +726,16 @@ app.post(
            SET is_time_locked = is_time_locked OR $1,
                is_space_locked = is_space_locked OR $2
            WHERE id = $3`,
-          [parsedBody.data.lockTime, parsedBody.data.lockSpace && Boolean(row.room_name), row.id]
+          [body.lockTime, body.lockSpace && Boolean(row.room_name), row.id]
         );
-        lockedCount += 1;
+        count += 1;
       }
 
       await client.query(`UPDATE timetable_jobs SET is_locked = true, updated_at = NOW() WHERE id = $1`, [job.id]);
-      await client.query('COMMIT');
-      return res.json({ jobId: job.id, projectId: job.project_id, lockedActivities: lockedCount });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      return count;
+    });
+
+    return res.json({ jobId: job.id, projectId: job.project_id, lockedActivities: lockedCount });
   })
 );
 
@@ -771,39 +743,31 @@ app.post(
 app.post(
   '/api/jobs/:jobId/unlock',
   asyncHandler(async (req, res) => {
-    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid jobId UUID' });
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
 
-    const jobRes = await pool.query(`SELECT id, project_id FROM timetable_jobs WHERE id = $1`, [
-      parsedId.data,
-    ]);
+    const jobRes = await pool.query(`SELECT id, project_id FROM timetable_jobs WHERE id = $1`, [jobId]);
     if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
     const job = jobRes.rows[0];
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      let removedConstraints = 0;
+    const removedConstraints = await withTransaction(async (client) => {
+      let removed = 0;
       if (job.project_id) {
         const delRes = await client.query(
           `DELETE FROM constraints WHERE project_id = $1 AND comments = $2`,
           [job.project_id, `Locked from job ${job.id}`]
         );
-        removedConstraints = delRes.rowCount ?? 0;
+        removed = delRes.rowCount ?? 0;
       }
       await client.query(
         `UPDATE timetable_allocations SET is_time_locked = false, is_space_locked = false WHERE job_id = $1`,
         [job.id]
       );
       await client.query(`UPDATE timetable_jobs SET is_locked = false, updated_at = NOW() WHERE id = $1`, [job.id]);
-      await client.query('COMMIT');
-      return res.json({ jobId: job.id, unlocked: true, removedConstraints });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      return removed;
+    });
+
+    return res.json({ jobId: job.id, unlocked: true, removedConstraints });
   })
 );
 

@@ -1,10 +1,25 @@
 import { randomUUID } from 'crypto';
-import { Router } from 'express';
+import { Request, Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
-import { resolveProject } from '../services/projectService';
-import { JobIdParamSchema } from '../xml/schema';
-import { asyncHandler } from './utils';
+import {
+  mapActivityRow,
+  mapActivityTagRow,
+  mapNamedCodeRow,
+  mapRoomRow,
+  mapStudentRow,
+  mapTeacherRow,
+} from '../services/projectService';
+import {
+  asyncHandler,
+  buildQueryFilters,
+  parseBody,
+  parseUuidParam,
+  QueryFilterSpec,
+  registerProjectDeleteRoute,
+  requireProject,
+  withTransaction,
+} from './utils';
 
 export const entitiesRouter = Router();
 
@@ -19,29 +34,18 @@ const OrderedNamesSchema = z.object({
     .min(1),
 });
 
-const BuildingBodySchema = z.object({
+const NamedCodeBodySchema = z.object({
   name: z.string().min(1),
   longName: z.string().default(''),
   code: z.string().default(''),
   comments: z.string().default(''),
 });
 
-const RoomBodySchema = z.object({
-  name: z.string().min(1),
-  longName: z.string().default(''),
-  code: z.string().default(''),
+const RoomBodySchema = NamedCodeBodySchema.extend({
   buildingName: z.string().default(''),
   capacity: z.number().int().positive().default(30),
   virtual: z.boolean().default(false),
   setsOfRealRooms: z.array(z.array(z.string().min(1)).min(1)).default([]),
-  comments: z.string().default(''),
-});
-
-const SubjectBodySchema = z.object({
-  name: z.string().min(1),
-  longName: z.string().default(''),
-  code: z.string().default(''),
-  comments: z.string().default(''),
 });
 
 const ActivityTagBodySchema = z.object({
@@ -51,13 +55,9 @@ const ActivityTagBodySchema = z.object({
   comments: z.string().default(''),
 });
 
-const TeacherBodySchema = z.object({
-  name: z.string().min(1),
-  longName: z.string().default(''),
-  code: z.string().default(''),
+const TeacherBodySchema = NamedCodeBodySchema.extend({
   targetNumberOfHours: z.number().int().min(0).default(0),
   qualifiedSubjects: z.array(z.string().min(1)).default([]),
-  comments: z.string().default(''),
 });
 
 const StudentSetBodySchema = z.object({
@@ -93,742 +93,347 @@ const ActivityPatchSchema = z.object({
   comments: z.string().optional(),
 });
 
-// --- DAYS & HOURS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/days',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT id, sort_order, name, long_name FROM project_days WHERE project_id = $1 ORDER BY sort_order ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      days: rows.map((d) => ({ id: d.id, sortOrder: d.sort_order, name: d.name, longName: d.long_name })),
-    });
-  })
-);
+// --- ORDERED LISTS (DAYS & HOURS) ---
+function registerOrderedListRoutes(
+  segment: 'days' | 'hours',
+  table: 'project_days' | 'project_hours'
+) {
+  entitiesRouter.get(
+    `/api/projects/:projectId/${segment}`,
+    asyncHandler(async (req, res) => {
+      const project = await requireProject(req, res);
+      if (!project) return;
+      const { rows } = await pool.query(
+        `SELECT id, sort_order, name, long_name FROM ${table} WHERE project_id = $1 ORDER BY sort_order ASC`,
+        [project.id]
+      );
+      return res.json({
+        projectId: project.id,
+        count: rows.length,
+        [segment]: rows.map((row) => ({
+          id: row.id,
+          sortOrder: row.sort_order,
+          name: row.name,
+          longName: row.long_name,
+        })),
+      });
+    })
+  );
 
-entitiesRouter.put(
-  '/api/projects/:projectId/days',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = OrderedNamesSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+  entitiesRouter.put(
+    `/api/projects/:projectId/${segment}`,
+    asyncHandler(async (req, res) => {
+      const project = await requireProject(req, res);
+      if (!project) return;
+      const body = parseBody(OrderedNamesSchema, req.body, res);
+      if (!body) return;
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`DELETE FROM project_days WHERE project_id = $1`, [project.id]);
-      const created = [];
-      for (let i = 0; i < parsed.data.items.length; i++) {
-        const item = parsed.data.items[i];
-        const name = typeof item === 'string' ? item : item.name;
-        const longName = typeof item === 'string' ? '' : item.longName ?? '';
-        const id = randomUUID();
-        await client.query(
-          `INSERT INTO project_days (id, project_id, sort_order, name, long_name) VALUES ($1, $2, $3, $4, $5)`,
-          [id, project.id, i, name, longName]
-        );
-        created.push({ id, sortOrder: i, name, longName });
-      }
-      await client.query('COMMIT');
-      return res.json({ projectId: project.id, count: created.length, days: created });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
+      const created = await withTransaction(async (client) => {
+        await client.query(`DELETE FROM ${table} WHERE project_id = $1`, [project.id]);
+        const inserted = [];
+        for (let i = 0; i < body.items.length; i++) {
+          const item = body.items[i];
+          const name = typeof item === 'string' ? item : item.name;
+          const longName = typeof item === 'string' ? '' : item.longName ?? '';
+          const id = randomUUID();
+          await client.query(
+            `INSERT INTO ${table} (id, project_id, sort_order, name, long_name) VALUES ($1, $2, $3, $4, $5)`,
+            [id, project.id, i, name, longName]
+          );
+          inserted.push({ id, sortOrder: i, name, longName });
+        }
+        return inserted;
+      });
+
+      return res.json({ projectId: project.id, count: created.length, [segment]: created });
+    })
+  );
+}
+
+registerOrderedListRoutes('days', 'project_days');
+registerOrderedListRoutes('hours', 'project_hours');
+
+// --- GENERIC ENTITY CRUD FACTORY ---
+interface ColumnPair {
+  column: string;
+  value: unknown;
+}
+
+interface EntityCrudConfig<TCreate extends z.ZodRawShape> {
+  segment: string;
+  table: string;
+  responseKey: string;
+  idParam: string;
+  label: string;
+  orderBy?: string;
+  createSchema: z.ZodObject<TCreate>;
+  listFilters?: (req: Request) => QueryFilterSpec[];
+  formatRow: (row: any) => Record<string, unknown>;
+  extraListFields?: (rows: any[]) => Record<string, unknown>;
+  buildInsert: (projectId: string, body: z.infer<z.ZodObject<TCreate>>) => Promise<ColumnPair[]> | ColumnPair[];
+  formatCreated?: (row: any) => unknown;
+  buildUpdate: (body: Partial<z.infer<z.ZodObject<TCreate>>>) => ColumnPair[];
+}
+
+function registerEntityCrudRoutes<TCreate extends z.ZodRawShape>(cfg: EntityCrudConfig<TCreate>) {
+  const basePath = `/api/projects/:projectId/${cfg.segment}`;
+
+  entitiesRouter.get(
+    basePath,
+    asyncHandler(async (req, res) => {
+      const project = await requireProject(req, res);
+      if (!project) return;
+      const filters = cfg.listFilters ? cfg.listFilters(req) : [];
+      const { whereSql, params } = buildQueryFilters('project_id', project.id, filters);
+      const { rows } = await pool.query(
+        `SELECT * FROM ${cfg.table} WHERE ${whereSql} ORDER BY ${cfg.orderBy ?? 'name ASC'}`,
+        params
+      );
+      return res.json({
+        projectId: project.id,
+        count: rows.length,
+        [cfg.responseKey]: rows.map(cfg.formatRow),
+        ...(cfg.extraListFields ? cfg.extraListFields(rows) : {}),
+      });
+    })
+  );
+
+  entitiesRouter.post(
+    basePath,
+    asyncHandler(async (req, res) => {
+      const project = await requireProject(req, res);
+      if (!project) return;
+      const body = parseBody(cfg.createSchema, req.body, res);
+      if (!body) return;
+
+      const pairs = await cfg.buildInsert(project.id, body);
+      const columns = ['id', 'project_id', ...pairs.map((p) => p.column)];
+      const values = [randomUUID(), project.id, ...pairs.map((p) => p.value)];
+      const placeholders = values.map((_, idx) => `$${idx + 1}`).join(', ');
+      const { rows } = await pool.query(
+        `INSERT INTO ${cfg.table} (${columns.join(', ')}) VALUES (${placeholders}) RETURNING *`,
+        values
+      );
+      return res.status(201).json(cfg.formatCreated ? cfg.formatCreated(rows[0]) : rows[0]);
+    })
+  );
+
+  entitiesRouter.patch(
+    `${basePath}/:${cfg.idParam}`,
+    asyncHandler(async (req, res) => {
+      const project = await requireProject(req, res);
+      if (!project) return;
+      const entityId = parseUuidParam(req.params[cfg.idParam], cfg.idParam, res);
+      if (!entityId) return;
+      const body = parseBody(cfg.createSchema.partial(), req.body, res);
+      if (!body) return;
+
+      const pairs = cfg.buildUpdate(body);
+      const setSql = pairs.map((p, idx) => `${p.column} = COALESCE($${idx + 1}, ${p.column})`).join(', ');
+      const values = [...pairs.map((p) => p.value), entityId, project.id];
+      const { rows } = await pool.query(
+        `UPDATE ${cfg.table} SET ${setSql} WHERE id = $${pairs.length + 1} AND project_id = $${pairs.length + 2} RETURNING *`,
+        values
+      );
+      if (rows.length === 0) return res.status(404).json({ error: `${cfg.label} not found` });
+      return res.json(rows[0]);
+    })
+  );
+
+  registerProjectDeleteRoute(entitiesRouter, cfg);
+}
+
+const namedCodePairs = (b: Partial<z.infer<typeof NamedCodeBodySchema>>): ColumnPair[] => [
+  { column: 'name', value: b.name ?? null },
+  { column: 'long_name', value: b.longName ?? null },
+  { column: 'code', value: b.code ?? null },
+  { column: 'comments', value: b.comments ?? null },
+];
+
+function buildStudentTree(rows: any[]) {
+  const byId = new Map<string, any>();
+  for (const row of rows) {
+    byId.set(row.id, { ...mapStudentRow(row), groups: [], subgroups: [] });
+  }
+  const tree: any[] = [];
+  for (const node of byId.values()) {
+    if (node.level === 'YEAR') tree.push(node);
+    else if (node.level === 'GROUP' && node.parentId && byId.has(node.parentId)) {
+      byId.get(node.parentId).groups.push(node);
+    } else if (node.level === 'SUBGROUP' && node.parentId && byId.has(node.parentId)) {
+      byId.get(node.parentId).subgroups.push(node);
     }
-  })
-);
+  }
+  return tree;
+}
 
-entitiesRouter.get(
-  '/api/projects/:projectId/hours',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT id, sort_order, name, long_name FROM project_hours WHERE project_id = $1 ORDER BY sort_order ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      hours: rows.map((h) => ({ id: h.id, sortOrder: h.sort_order, name: h.name, longName: h.long_name })),
-    });
-  })
-);
+registerEntityCrudRoutes({
+  segment: 'buildings',
+  table: 'buildings',
+  responseKey: 'buildings',
+  idParam: 'buildingId',
+  label: 'Building',
+  createSchema: NamedCodeBodySchema,
+  formatRow: mapNamedCodeRow,
+  formatCreated: mapNamedCodeRow,
+  buildInsert: (_pid, b) => namedCodePairs(b),
+  buildUpdate: namedCodePairs,
+});
 
-entitiesRouter.put(
-  '/api/projects/:projectId/hours',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = OrderedNamesSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+registerEntityCrudRoutes({
+  segment: 'subjects',
+  table: 'subjects',
+  responseKey: 'subjects',
+  idParam: 'subjectId',
+  label: 'Subject',
+  createSchema: NamedCodeBodySchema,
+  formatRow: mapNamedCodeRow,
+  buildInsert: (_pid, s) => namedCodePairs(s),
+  buildUpdate: namedCodePairs,
+});
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`DELETE FROM project_hours WHERE project_id = $1`, [project.id]);
-      const created = [];
-      for (let i = 0; i < parsed.data.items.length; i++) {
-        const item = parsed.data.items[i];
-        const name = typeof item === 'string' ? item : item.name;
-        const longName = typeof item === 'string' ? '' : item.longName ?? '';
-        const id = randomUUID();
-        await client.query(
-          `INSERT INTO project_hours (id, project_id, sort_order, name, long_name) VALUES ($1, $2, $3, $4, $5)`,
-          [id, project.id, i, name, longName]
-        );
-        created.push({ id, sortOrder: i, name, longName });
-      }
-      await client.query('COMMIT');
-      return res.json({ projectId: project.id, count: created.length, hours: created });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
-  })
-);
-
-// --- BUILDINGS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/buildings',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT * FROM buildings WHERE project_id = $1 ORDER BY name ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      buildings: rows.map((b) => ({ id: b.id, name: b.name, longName: b.long_name, code: b.code, comments: b.comments })),
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/buildings',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = BuildingBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO buildings (id, project_id, name, long_name, code, comments)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [id, project.id, parsed.data.name, parsed.data.longName, parsed.data.code, parsed.data.comments]
-    );
-    const b = rows[0];
-    return res.status(201).json({ id: b.id, name: b.name, longName: b.long_name, code: b.code, comments: b.comments });
-  })
-);
-
-entitiesRouter.patch(
-  '/api/projects/:projectId/buildings/:buildingId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.buildingId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid buildingId UUID' });
-    const parsed = BuildingBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const { rows } = await pool.query(
-      `UPDATE buildings
-       SET name = COALESCE($1, name), long_name = COALESCE($2, long_name),
-           code = COALESCE($3, code), comments = COALESCE($4, comments)
-       WHERE id = $5 AND project_id = $6 RETURNING *`,
-      [parsed.data.name ?? null, parsed.data.longName ?? null, parsed.data.code ?? null, parsed.data.comments ?? null, parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Building not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/buildings/:buildingId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.buildingId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid buildingId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM buildings WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Building not found' });
-    return res.json({ deleted: true, buildingId: parsedId.data });
-  })
-);
-
-// --- ROOMS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/rooms',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const clauses = ['project_id = $1'];
-    const params: unknown[] = [project.id];
-    if (req.query.building) {
-      params.push(String(req.query.building));
-      clauses.push(`building_name = $${params.length}`);
-    }
-    if (req.query.virtual !== undefined) {
-      params.push(String(req.query.virtual).toLowerCase() === 'true');
-      clauses.push(`is_virtual = $${params.length}`);
-    }
-    const { rows } = await pool.query(
-      `SELECT * FROM rooms WHERE ${clauses.join(' AND ')} ORDER BY name ASC`,
-      params
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      rooms: rows.map((r) => ({
-        id: r.id,
-        buildingId: r.building_id,
-        buildingName: r.building_name,
-        name: r.name,
-        longName: r.long_name,
-        code: r.code,
-        capacity: r.capacity,
-        virtual: r.is_virtual,
-        setsOfRealRooms: r.sets_of_real_rooms,
-        comments: r.comments,
-      })),
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/rooms',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = RoomBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
+registerEntityCrudRoutes({
+  segment: 'rooms',
+  table: 'rooms',
+  responseKey: 'rooms',
+  idParam: 'roomId',
+  label: 'Room',
+  createSchema: RoomBodySchema,
+  formatRow: mapRoomRow,
+  listFilters: (req) => [
+    { column: 'building_name', value: req.query.building ? String(req.query.building) : undefined },
+    {
+      column: 'is_virtual',
+      value: req.query.virtual === undefined ? undefined : String(req.query.virtual).toLowerCase() === 'true',
+    },
+  ],
+  buildInsert: async (projectId, r) => {
     let buildingId: string | null = null;
-    if (parsed.data.buildingName) {
+    if (r.buildingName) {
       const bRes = await pool.query(
         `SELECT id FROM buildings WHERE project_id = $1 AND name = $2`,
-        [project.id, parsed.data.buildingName]
+        [projectId, r.buildingName]
       );
       buildingId = bRes.rows[0]?.id ?? null;
     }
+    return [
+      { column: 'building_id', value: buildingId },
+      { column: 'building_name', value: r.buildingName },
+      ...namedCodePairs(r),
+      { column: 'capacity', value: r.capacity },
+      { column: 'is_virtual', value: r.virtual },
+      { column: 'sets_of_real_rooms', value: JSON.stringify(r.setsOfRealRooms) },
+    ];
+  },
+  buildUpdate: (r) => [
+    { column: 'name', value: r.name ?? null },
+    { column: 'building_name', value: r.buildingName ?? null },
+    { column: 'capacity', value: r.capacity ?? null },
+    { column: 'is_virtual', value: r.virtual ?? null },
+    { column: 'sets_of_real_rooms', value: r.setsOfRealRooms ? JSON.stringify(r.setsOfRealRooms) : null },
+    { column: 'comments', value: r.comments ?? null },
+  ],
+});
 
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO rooms (id, project_id, building_id, building_name, name, long_name, code, capacity, is_virtual, sets_of_real_rooms, comments)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-      [
-        id,
-        project.id,
-        buildingId,
-        parsed.data.buildingName,
-        parsed.data.name,
-        parsed.data.longName,
-        parsed.data.code,
-        parsed.data.capacity,
-        parsed.data.virtual,
-        JSON.stringify(parsed.data.setsOfRealRooms),
-        parsed.data.comments,
-      ]
-    );
-    return res.status(201).json(rows[0]);
-  })
-);
+registerEntityCrudRoutes({
+  segment: 'activity-tags',
+  table: 'activity_tags',
+  responseKey: 'activityTags',
+  idParam: 'tagId',
+  label: 'Activity tag',
+  createSchema: ActivityTagBodySchema,
+  formatRow: mapActivityTagRow,
+  buildInsert: (_pid, t) => [
+    { column: 'name', value: t.name },
+    { column: 'long_name', value: t.longName },
+    { column: 'printable', value: t.printable },
+    { column: 'comments', value: t.comments },
+  ],
+  buildUpdate: (t) => [
+    { column: 'name', value: t.name ?? null },
+    { column: 'long_name', value: t.longName ?? null },
+    { column: 'printable', value: t.printable ?? null },
+    { column: 'comments', value: t.comments ?? null },
+  ],
+});
 
-entitiesRouter.patch(
-  '/api/projects/:projectId/rooms/:roomId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.roomId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid roomId UUID' });
-    const parsed = RoomBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+registerEntityCrudRoutes({
+  segment: 'teachers',
+  table: 'teachers',
+  responseKey: 'teachers',
+  idParam: 'teacherId',
+  label: 'Teacher',
+  createSchema: TeacherBodySchema,
+  formatRow: mapTeacherRow,
+  buildInsert: (_pid, t) => [
+    ...namedCodePairs(t),
+    { column: 'target_number_of_hours', value: t.targetNumberOfHours },
+    { column: 'qualified_subjects', value: JSON.stringify(t.qualifiedSubjects) },
+  ],
+  buildUpdate: (t) => [
+    ...namedCodePairs(t),
+    { column: 'target_number_of_hours', value: t.targetNumberOfHours ?? null },
+    { column: 'qualified_subjects', value: t.qualifiedSubjects ? JSON.stringify(t.qualifiedSubjects) : null },
+  ],
+});
 
-    const { rows } = await pool.query(
-      `UPDATE rooms
-       SET name = COALESCE($1, name), building_name = COALESCE($2, building_name),
-           capacity = COALESCE($3, capacity), is_virtual = COALESCE($4, is_virtual),
-           sets_of_real_rooms = COALESCE($5, sets_of_real_rooms), comments = COALESCE($6, comments)
-       WHERE id = $7 AND project_id = $8 RETURNING *`,
-      [
-        parsed.data.name ?? null,
-        parsed.data.buildingName ?? null,
-        parsed.data.capacity ?? null,
-        parsed.data.virtual ?? null,
-        parsed.data.setsOfRealRooms ? JSON.stringify(parsed.data.setsOfRealRooms) : null,
-        parsed.data.comments ?? null,
-        parsedId.data,
-        project.id,
-      ]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Room not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/rooms/:roomId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.roomId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid roomId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM rooms WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Room not found' });
-    return res.json({ deleted: true, roomId: parsedId.data });
-  })
-);
-
-// --- SUBJECTS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/subjects',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT * FROM subjects WHERE project_id = $1 ORDER BY name ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      subjects: rows.map((s) => ({ id: s.id, name: s.name, longName: s.long_name, code: s.code, comments: s.comments })),
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/subjects',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = SubjectBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO subjects (id, project_id, name, long_name, code, comments)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [id, project.id, parsed.data.name, parsed.data.longName, parsed.data.code, parsed.data.comments]
-    );
-    return res.status(201).json(rows[0]);
-  })
-);
-
-entitiesRouter.patch(
-  '/api/projects/:projectId/subjects/:subjectId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.subjectId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid subjectId UUID' });
-    const parsed = SubjectBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const { rows } = await pool.query(
-      `UPDATE subjects
-       SET name = COALESCE($1, name), long_name = COALESCE($2, long_name),
-           code = COALESCE($3, code), comments = COALESCE($4, comments)
-       WHERE id = $5 AND project_id = $6 RETURNING *`,
-      [parsed.data.name ?? null, parsed.data.longName ?? null, parsed.data.code ?? null, parsed.data.comments ?? null, parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Subject not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/subjects/:subjectId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.subjectId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid subjectId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM subjects WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Subject not found' });
-    return res.json({ deleted: true, subjectId: parsedId.data });
-  })
-);
-
-// --- ACTIVITY TAGS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/activity-tags',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT * FROM activity_tags WHERE project_id = $1 ORDER BY name ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      activityTags: rows.map((t) => ({ id: t.id, name: t.name, longName: t.long_name, printable: t.printable, comments: t.comments })),
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/activity-tags',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = ActivityTagBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO activity_tags (id, project_id, name, long_name, printable, comments)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [id, project.id, parsed.data.name, parsed.data.longName, parsed.data.printable, parsed.data.comments]
-    );
-    return res.status(201).json(rows[0]);
-  })
-);
-
-entitiesRouter.patch(
-  '/api/projects/:projectId/activity-tags/:tagId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.tagId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid tagId UUID' });
-    const parsed = ActivityTagBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const { rows } = await pool.query(
-      `UPDATE activity_tags
-       SET name = COALESCE($1, name), long_name = COALESCE($2, long_name),
-           printable = COALESCE($3, printable), comments = COALESCE($4, comments)
-       WHERE id = $5 AND project_id = $6 RETURNING *`,
-      [parsed.data.name ?? null, parsed.data.longName ?? null, parsed.data.printable ?? null, parsed.data.comments ?? null, parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Activity tag not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/activity-tags/:tagId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.tagId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid tagId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM activity_tags WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Activity tag not found' });
-    return res.json({ deleted: true, tagId: parsedId.data });
-  })
-);
-
-// --- TEACHERS ---
-entitiesRouter.get(
-  '/api/projects/:projectId/teachers',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT * FROM teachers WHERE project_id = $1 ORDER BY name ASC`,
-      [project.id]
-    );
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      teachers: rows.map((t) => ({
-        id: t.id,
-        name: t.name,
-        longName: t.long_name,
-        code: t.code,
-        targetNumberOfHours: t.target_number_of_hours,
-        qualifiedSubjects: t.qualified_subjects,
-        comments: t.comments,
-      })),
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/teachers',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = TeacherBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO teachers (id, project_id, name, long_name, code, target_number_of_hours, qualified_subjects, comments)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [
-        id,
-        project.id,
-        parsed.data.name,
-        parsed.data.longName,
-        parsed.data.code,
-        parsed.data.targetNumberOfHours,
-        JSON.stringify(parsed.data.qualifiedSubjects),
-        parsed.data.comments,
-      ]
-    );
-    return res.status(201).json(rows[0]);
-  })
-);
-
-entitiesRouter.patch(
-  '/api/projects/:projectId/teachers/:teacherId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.teacherId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid teacherId UUID' });
-    const parsed = TeacherBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const { rows } = await pool.query(
-      `UPDATE teachers
-       SET name = COALESCE($1, name), long_name = COALESCE($2, long_name), code = COALESCE($3, code),
-           target_number_of_hours = COALESCE($4, target_number_of_hours),
-           qualified_subjects = COALESCE($5, qualified_subjects), comments = COALESCE($6, comments)
-       WHERE id = $7 AND project_id = $8 RETURNING *`,
-      [
-        parsed.data.name ?? null,
-        parsed.data.longName ?? null,
-        parsed.data.code ?? null,
-        parsed.data.targetNumberOfHours ?? null,
-        parsed.data.qualifiedSubjects ? JSON.stringify(parsed.data.qualifiedSubjects) : null,
-        parsed.data.comments ?? null,
-        parsedId.data,
-        project.id,
-      ]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Teacher not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/teachers/:teacherId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.teacherId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid teacherId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM teachers WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Teacher not found' });
-    return res.json({ deleted: true, teacherId: parsedId.data });
-  })
-);
-
-// --- STUDENTS (Years -> Groups -> Subgroups) ---
-entitiesRouter.get(
-  '/api/projects/:projectId/students',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const { rows } = await pool.query(
-      `SELECT * FROM student_sets WHERE project_id = $1 ORDER BY level ASC, name ASC`,
-      [project.id]
-    );
-
-    const byId = new Map<string, any>();
-    for (const s of rows) {
-      byId.set(s.id, {
-        id: s.id,
-        parentId: s.parent_id,
-        level: s.level,
-        name: s.name,
-        longName: s.long_name,
-        numberOfStudents: s.number_of_students,
-        comments: s.comments,
-        groups: [],
-        subgroups: [],
-      });
-    }
-    const tree: any[] = [];
-    for (const node of byId.values()) {
-      if (node.level === 'YEAR') tree.push(node);
-      else if (node.level === 'GROUP' && node.parentId && byId.has(node.parentId)) {
-        byId.get(node.parentId).groups.push(node);
-      } else if (node.level === 'SUBGROUP' && node.parentId && byId.has(node.parentId)) {
-        byId.get(node.parentId).subgroups.push(node);
-      }
-    }
-
-    return res.json({
-      projectId: project.id,
-      count: rows.length,
-      studentSets: rows.map((s) => ({
-        id: s.id,
-        parentId: s.parent_id,
-        level: s.level,
-        name: s.name,
-        longName: s.long_name,
-        numberOfStudents: s.number_of_students,
-        comments: s.comments,
-      })),
-      tree,
-    });
-  })
-);
-
-entitiesRouter.post(
-  '/api/projects/:projectId/students',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsed = StudentSetBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const id = randomUUID();
-    const { rows } = await pool.query(
-      `INSERT INTO student_sets (id, project_id, parent_id, level, name, long_name, number_of_students, comments)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [
-        id,
-        project.id,
-        parsed.data.parentId ?? null,
-        parsed.data.level,
-        parsed.data.name,
-        parsed.data.longName,
-        parsed.data.numberOfStudents,
-        parsed.data.comments,
-      ]
-    );
-    return res.status(201).json(rows[0]);
-  })
-);
-
-entitiesRouter.patch(
-  '/api/projects/:projectId/students/:studentSetId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.studentSetId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid studentSetId UUID' });
-    const parsed = StudentSetBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const { rows } = await pool.query(
-      `UPDATE student_sets
-       SET name = COALESCE($1, name), long_name = COALESCE($2, long_name),
-           number_of_students = COALESCE($3, number_of_students), comments = COALESCE($4, comments)
-       WHERE id = $5 AND project_id = $6 RETURNING *`,
-      [
-        parsed.data.name ?? null,
-        parsed.data.longName ?? null,
-        parsed.data.numberOfStudents ?? null,
-        parsed.data.comments ?? null,
-        parsedId.data,
-        project.id,
-      ]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Student set not found' });
-    return res.json(rows[0]);
-  })
-);
-
-entitiesRouter.delete(
-  '/api/projects/:projectId/students/:studentSetId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.studentSetId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid studentSetId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM student_sets WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Student set not found' });
-    return res.json({ deleted: true, studentSetId: parsedId.data });
-  })
-);
+registerEntityCrudRoutes({
+  segment: 'students',
+  table: 'student_sets',
+  responseKey: 'studentSets',
+  idParam: 'studentSetId',
+  label: 'Student set',
+  orderBy: 'level ASC, name ASC',
+  createSchema: StudentSetBodySchema,
+  formatRow: mapStudentRow,
+  extraListFields: (rows) => ({ tree: buildStudentTree(rows) }),
+  buildInsert: (_pid, s) => [
+    { column: 'parent_id', value: s.parentId ?? null },
+    { column: 'level', value: s.level },
+    { column: 'name', value: s.name },
+    { column: 'long_name', value: s.longName },
+    { column: 'number_of_students', value: s.numberOfStudents },
+    { column: 'comments', value: s.comments },
+  ],
+  buildUpdate: (s) => [
+    { column: 'name', value: s.name ?? null },
+    { column: 'long_name', value: s.longName ?? null },
+    { column: 'number_of_students', value: s.numberOfStudents ?? null },
+    { column: 'comments', value: s.comments ?? null },
+  ],
+});
 
 // --- ACTIVITIES & SPLIT SUBACTIVITIES ---
 entitiesRouter.get(
   '/api/projects/:projectId/activities',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const project = await requireProject(req, res);
+    if (!project) return;
 
-    const clauses = ['project_id = $1'];
-    const params: unknown[] = [project.id];
-
-    if (req.query.subject) {
-      params.push(String(req.query.subject));
-      clauses.push(`subject_name = $${params.length}`);
-    }
-    if (req.query.teacher) {
-      params.push(JSON.stringify([String(req.query.teacher)]));
-      clauses.push(`teachers @> $${params.length}::jsonb`);
-    }
-    if (req.query.student) {
-      params.push(JSON.stringify([String(req.query.student)]));
-      clauses.push(`students @> $${params.length}::jsonb`);
-    }
-    if (req.query.tag) {
-      params.push(JSON.stringify([String(req.query.tag)]));
-      clauses.push(`activity_tags @> $${params.length}::jsonb`);
-    }
-    if (req.query.active !== undefined) {
-      params.push(String(req.query.active).toLowerCase() === 'true');
-      clauses.push(`active = $${params.length}`);
-    }
-    if (req.query.activityGroupId !== undefined) {
-      params.push(Number(req.query.activityGroupId));
-      clauses.push(`activity_group_id = $${params.length}`);
-    }
+    const { whereSql, params } = buildQueryFilters('project_id', project.id, [
+      { column: 'subject_name', value: req.query.subject ? String(req.query.subject) : undefined },
+      { column: 'teachers', value: req.query.teacher, mode: 'jsonb-array' },
+      { column: 'students', value: req.query.student, mode: 'jsonb-array' },
+      { column: 'activity_tags', value: req.query.tag, mode: 'jsonb-array' },
+      {
+        column: 'active',
+        value: req.query.active === undefined ? undefined : String(req.query.active).toLowerCase() === 'true',
+      },
+      {
+        column: 'activity_group_id',
+        value: req.query.activityGroupId === undefined ? undefined : Number(req.query.activityGroupId),
+      },
+    ]);
 
     const { rows } = await pool.query(
-      `SELECT * FROM activities WHERE ${clauses.join(' AND ')} ORDER BY fet_activity_id ASC`,
+      `SELECT * FROM activities WHERE ${whereSql} ORDER BY fet_activity_id ASC`,
       params
     );
 
     return res.json({
       projectId: project.id,
       count: rows.length,
-      activities: rows.map((a) => ({
-        id: a.id,
-        fetActivityId: a.fet_activity_id,
-        activityGroupId: a.activity_group_id,
-        subject: a.subject_name,
-        teachers: a.teachers,
-        students: a.students,
-        activityTags: a.activity_tags,
-        duration: a.duration,
-        totalDuration: a.total_duration,
-        numberOfStudents: a.number_of_students,
-        active: a.active,
-        comments: a.comments,
-      })),
+      activities: rows.map(mapActivityRow),
     });
   })
 );
@@ -837,22 +442,19 @@ entitiesRouter.get(
 entitiesRouter.post(
   '/api/projects/:projectId/activities',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const body = parseBody(ActivityCreateSchema, req.body, res);
+    if (!body) return;
 
-    const parsed = ActivityCreateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
-
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
+    const result = await withTransaction(async (client) => {
       const maxRes = await client.query(
         `SELECT COALESCE(MAX(fet_activity_id), 0)::int AS max_id FROM activities WHERE project_id = $1`,
         [project.id]
       );
       let nextFetId = (maxRes.rows[0].max_id as number) + 1;
 
-      const durations = parsed.data.splitDurations ?? [parsed.data.duration];
+      const durations = body.splitDurations ?? [body.duration];
       const totalDuration = durations.reduce((sum, d) => sum + d, 0);
       const groupId = durations.length > 1 ? nextFetId : 0;
 
@@ -860,7 +462,6 @@ entitiesRouter.post(
       const createdFetIds: number[] = [];
 
       for (const dur of durations) {
-        const id = randomUUID();
         const fetId = nextFetId++;
         createdFetIds.push(fetId);
         const { rows } = await client.query(
@@ -871,67 +472,63 @@ entitiesRouter.post(
            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
            RETURNING *`,
           [
-            id,
+            randomUUID(),
             project.id,
             fetId,
             groupId,
-            parsed.data.subject,
-            JSON.stringify(parsed.data.teachers),
-            JSON.stringify(parsed.data.students),
-            JSON.stringify(parsed.data.activityTags),
+            body.subject,
+            JSON.stringify(body.teachers),
+            JSON.stringify(body.students),
+            JSON.stringify(body.activityTags),
             dur,
             totalDuration,
-            parsed.data.numberOfStudents ?? null,
-            parsed.data.active,
-            parsed.data.comments,
+            body.numberOfStudents ?? null,
+            body.active,
+            body.comments,
           ]
         );
         created.push(rows[0]);
       }
 
-      if (durations.length > 1 && parsed.data.minDaysBetween) {
+      if (durations.length > 1 && body.minDaysBetween) {
         await client.query(
           `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
            VALUES ($1, $2, 'TIME', 'ConstraintMinDaysBetweenActivities', $3, true, $4, 'Auto-created from split activity')`,
           [
             randomUUID(),
             project.id,
-            parsed.data.minDaysWeight,
+            body.minDaysWeight,
             JSON.stringify({
               Consecutive_If_Same_Day: false,
               Number_of_Activities: createdFetIds.length,
               Activity_Id: createdFetIds,
-              MinDays: parsed.data.minDaysBetween,
+              MinDays: body.minDaysBetween,
             }),
           ]
         );
       }
 
-      await client.query('COMMIT');
-      return res.status(201).json({
-        projectId: project.id,
-        count: created.length,
-        activityGroupId: groupId,
-        activities: created,
-      });
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      return { groupId, created };
+    });
+
+    return res.status(201).json({
+      projectId: project.id,
+      count: result.created.length,
+      activityGroupId: result.groupId,
+      activities: result.created,
+    });
   })
 );
 
 entitiesRouter.patch(
   '/api/projects/:projectId/activities/:activityId',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.activityId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid activityId UUID' });
-    const parsed = ActivityPatchSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const activityId = parseUuidParam(req.params.activityId, 'activityId', res);
+    if (!activityId) return;
+    const body = parseBody(ActivityPatchSchema, req.body, res);
+    if (!body) return;
 
     const { rows } = await pool.query(
       `UPDATE activities
@@ -944,14 +541,14 @@ entitiesRouter.patch(
            comments = COALESCE($7, comments)
        WHERE id = $8 AND project_id = $9 RETURNING *`,
       [
-        parsed.data.subject ?? null,
-        parsed.data.teachers ? JSON.stringify(parsed.data.teachers) : null,
-        parsed.data.students ? JSON.stringify(parsed.data.students) : null,
-        parsed.data.activityTags ? JSON.stringify(parsed.data.activityTags) : null,
-        parsed.data.duration ?? null,
-        parsed.data.active ?? null,
-        parsed.data.comments ?? null,
-        parsedId.data,
+        body.subject ?? null,
+        body.teachers ? JSON.stringify(body.teachers) : null,
+        body.students ? JSON.stringify(body.students) : null,
+        body.activityTags ? JSON.stringify(body.activityTags) : null,
+        body.duration ?? null,
+        body.active ?? null,
+        body.comments ?? null,
+        activityId,
         project.id,
       ]
     );
@@ -960,18 +557,9 @@ entitiesRouter.patch(
   })
 );
 
-entitiesRouter.delete(
-  '/api/projects/:projectId/activities/:activityId',
-  asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
-    const parsedId = JobIdParamSchema.safeParse(req.params.activityId);
-    if (!parsedId.success) return res.status(400).json({ error: 'Invalid activityId UUID' });
-    const { rows } = await pool.query(
-      `DELETE FROM activities WHERE id = $1 AND project_id = $2 RETURNING id`,
-      [parsedId.data, project.id]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Activity not found' });
-    return res.json({ deleted: true, activityId: parsedId.data });
-  })
-);
+registerProjectDeleteRoute(entitiesRouter, {
+  segment: 'activities',
+  table: 'activities',
+  idParam: 'activityId',
+  label: 'Activity',
+});
