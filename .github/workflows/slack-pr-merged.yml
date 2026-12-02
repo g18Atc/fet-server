@@ -1,0 +1,97 @@
+name: Slack Notify on PR Merged to Main
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  notify-slack:
+    name: Send Slack Notification
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Post merged PR summary to Slack
+        shell: bash
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          REPO_NAME: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.event.pull_request.merge_commit_sha }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          ADDITIONS: ${{ github.event.pull_request.additions }}
+          DELETIONS: ${{ github.event.pull_request.deletions }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${SLACK_WEBHOOK_URL:-}" ]]; then
+            echo "::error::SLACK_WEBHOOK_URL repository secret is not set."
+            exit 1
+          fi
+
+          SHORT_SHA="${MERGE_SHA:0:7}"
+
+          PAYLOAD="$(jq -n \
+            --arg repo "${REPO_NAME}" \
+            --arg pr_num "${PR_NUMBER}" \
+            --arg title "${PR_TITLE}" \
+            --arg url "${PR_URL}" \
+            --arg author "${PR_AUTHOR}" \
+            --arg merged_by "${MERGED_BY}" \
+            --arg head "${HEAD_BRANCH}" \
+            --arg base "${BASE_BRANCH}" \
+            --arg short_sha "${SHORT_SHA}" \
+            --arg commit_url "${COMMIT_URL}" \
+            --arg files "${CHANGED_FILES}" \
+            --arg adds "${ADDITIONS}" \
+            --arg dels "${DELETIONS}" \
+            '{
+              text: ("PR #" + $pr_num + " merged to " + $base + " in " + $repo + ": " + $title + " (" + $url + ")"),
+              blocks: [
+                {
+                  type: "header",
+                  text: {
+                    type: "plain_text",
+                    text: ("PR #" + $pr_num + " Merged to " + $base),
+                    emoji: true
+                  }
+                },
+                {
+                  type: "section",
+                  text: {
+                    type: "mrkdwn",
+                    text: ("*<" + $url + "|" + $title + ">*")
+                  }
+                },
+                {
+                  type: "section",
+                  fields: [
+                    { type: "mrkdwn", text: ("*Repository:*\n`" + $repo + "`") },
+                    { type: "mrkdwn", text: ("*Branches:*\n`" + $head + "` -> `" + $base + "`") },
+                    { type: "mrkdwn", text: ("*Author:*\n@" + $author) },
+                    { type: "mrkdwn", text: ("*Merged by:*\n@" + $merged_by) },
+                    { type: "mrkdwn", text: ("*Changes:*\n+" + $adds + " / -" + $dels + " (" + $files + " files)") },
+                    { type: "mrkdwn", text: ("*Merge Commit:*\n<" + $commit_url + "|`" + $short_sha + "`>") }
+                  ]
+                }
+              ]
+            }')"
+
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            -fsSL -X POST \
+            -H "Content-Type: application/json" \
+            --data "${PAYLOAD}" \
+            "${SLACK_WEBHOOK_URL}"
+          echo "Slack notification sent for PR #${PR_NUMBER}."
