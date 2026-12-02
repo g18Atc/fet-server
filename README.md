@@ -1,1 +1,72 @@
-Server URL - https://fet-server-3ke1.onrender.com
+# FET Timetabling API Platform (`fet-timetabling-api` v2.0.0)
+
+**Production Server URL (Render):** https://fet-server-3ke1.onrender.com
+
+A full-featured REST API and relational Neon PostgreSQL backend reverse-engineered from **FET (Free Timetabling Software) v7.14.0**, powered by the native headless `fet-cl` engine, BullMQ, and Upstash Redis.
+
+---
+
+## Key Capabilities
+
+- **Full FET Desktop UI Parity via REST:** Multi-project workspaces (`projects`), ordered `days` & `hours`, `buildings`, real & virtual `rooms`, `subjects`, `activity-tags`, `teachers` (with `qualifiedSubjects` & `targetNumberOfHours`), 3-level student hierarchy (`YEAR -> GROUP -> SUBGROUP`), single & split `activities`, and lossless CRUD for **all 150+ FET time & space constraints**.
+- **Bidirectional `.fet` XML & CSV Interop:** Import existing `.fet` desktop files directly into Neon DB (`POST /api/projects/import-fet`), import/export CSV (`File → Import/Export CSV`), and compile Neon DB state back into downloadable FET 7.14.0 `.fet` XML.
+- **Pre-Solve FET Statistics & Audits:** Teacher workload vs. target hours, subject/student load, teacher qualification audit, and feasibility warnings (`GET /api/projects/:projectId/statistics`).
+- **Async Engine, Multi-Variant Generation & Lock/Unlock:** Enqueues single or multiple timetable variants (`variants: 1..3`) on BullMQ (`concurrency: 1` for Render Free 512MB RAM), persists normalized solved placements into `timetable_allocations`, serves FET perspective views (`teachers`, `students`, `rooms`, `days`, `conflicts`), and supports permanent time/space `lock` & `unlock`.
+
+---
+
+## Documentation & API Collections
+
+- **OpenAPI 3.0.3 Spec (Bruno Import):** [docs/openapi.yml](docs/openapi.yml)
+- **Postman v2.1 Collection:** [postman/fet-timetabling-api.postman_collection.json](postman/fet-timetabling-api.postman_collection.json)
+- **PDF API Reference:** [docs/api-endpoints-documentation.pdf](docs/api-endpoints-documentation.pdf)
+- **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
+- **Database DDL:** [db/schema.sql](db/schema.sql)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## Quick Start
+
+### Environment Variables
+```env
+DATABASE_URL=postgresql://<user>:<password>@<host>.neon.tech/<db>?sslmode=require
+REDIS_URL=https://<host>.upstash.io
+REDIS_TOKEN=<upstash-token>
+# Alternatively: REDIS_URL=rediss://default:<token>@<host>.upstash.io:6379
+PORT=3000
+```
+
+### Scripts
+```bash
+npm install
+npm run seed:db     # Initialize all 13 Neon DB tables & ingest 8 official + master FET datasets
+npm run build       # Download/cache fet-cl (Linux) + compile TypeScript
+npm start           # Run Express API + BullMQ worker
+```
+
+---
+
+## Seeded Projects in Neon DB (`npm run seed:db`)
+
+| Project Slug | Source | Activities | Rooms | Constraints |
+| :--- | :--- | ---: | ---: | ---: |
+| `small-quick-test` | Custom JSON | 3 | 2 | 5 |
+| `university-timetable` | Custom JSON | 18 | 5 | 20 |
+| `full-university-ingestion` | Master FET 7.14.0 JSON | 28 | 9 (1 virtual) | 38 |
+| `official-anna-university` | Official FET (India) | 164 | 16 | 125 |
+| `official-batna-university` | Official FET (Algeria) | 298 | 40 | 215 |
+| `official-german-virtual-rooms` | Official FET (Germany) | 589 | 38 (virtual) | 216 |
+| `official-sharif-university` | Official FET (Iran) | 136 | 9 | 189 |
+| `official-argentina-isj` | Official FET (Argentina) | 116 | 6 | 157 |
+
+---
+
+## Endpoint Groups Summary
+
+- **Health & Catalog:** `GET /`, `GET /health`, `GET /health/ready`, `GET /api/fet/catalog`
+- **Projects & Files:** `GET/POST /api/projects`, `POST /api/projects/import-fet`, `GET/PATCH/DELETE /api/projects/:projectId`, `/export/fet`, `/export/json`, `/export/csv/:entity`, `/import/csv/:entity`, `/statistics`, `/generate`, `/jobs`, `/timetable/latest`
+- **FET Data CRUD:** `/api/projects/:projectId/{days,hours,buildings,rooms,subjects,activity-tags,teachers,students,activities}`
+- **Constraints CRUD:** `GET/POST/PATCH/DELETE /api/projects/:projectId/constraints`
+- **Stateless Timetables & Examples:** `/api/timetables/{validate,generate,import-fet}`, `/api/debug/raw-xml`, `/api/examples`, `/api/examples/:exampleId`, `/api/examples/:exampleId/run`
+- **Jobs, Views, Allocations & Lock:** `GET /api/jobs`, `GET/DELETE /api/jobs/:jobId`, `GET /api/jobs/:jobId/views/:viewType`, `GET /api/jobs/:jobId/allocations`, `POST /api/jobs/:jobId/{lock,unlock}`

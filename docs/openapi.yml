@@ -1,12 +1,13 @@
 openapi: 3.0.3
 info:
-  title: FET Timetabling API
-  version: 1.0.0
+  title: FET Timetabling API Platform
+  version: 2.0.0
   description: >-
-    Asynchronous REST API wrapping the FET (Free Timetabling Software) CLI solver
-    (fet-cl) with Zod validation, BullMQ job queuing, Redis result caching, and
-    PostgreSQL job persistence. Converted from the Postman collection for import
-    into Bruno and other OpenAPI 3.0 clients.
+    Full-featured REST API and relational Neon PostgreSQL backend reverse-engineered
+    from FET (Free Timetabling Software) v7.14.0. Supports multi-project workspaces,
+    complete FET entity CRUD, lossless storage of all 150+ time/space constraints,
+    .fet XML & CSV import/export, pre-solve statistics, single/multi-variant solving,
+    FET perspective views, and permanent time/space locking. Ready for Bruno OpenAPI V3 import.
 
 servers:
   - url: https://fet-server-3ke1.onrender.com
@@ -15,38 +16,40 @@ servers:
     description: Local Development Server
 
 tags:
-  - name: Health
-    description: Liveness and deep readiness probes
+  - name: Health & Catalog
+    description: Service directory, liveness/readiness probes, and FET 7.14.0 engine catalog
+  - name: Projects
+    description: Persistent Neon DB timetable workspaces, import/export (.fet/JSON/CSV), statistics, and solve triggers
+  - name: FET Data CRUD
+    description: Full CRUD for days, hours, buildings, rooms (real & virtual), subjects, activity tags, teachers, 3-level students, and activities
+  - name: Constraints
+    description: Full CRUD for all FET time and space constraints
   - name: Timetables
-    description: Payload validation, timetable generation, .fet XML import, and debugging
+    description: Stateless validation, generation, .fet reverse-engineering parser, and raw XML debugging
   - name: Examples
-    description: Built-in and official FET test datasets
-  - name: Jobs
-    description: Async job status polling, perspective views, listing, and cleanup
+    description: Built-in master and official FET test datasets
+  - name: Jobs & Views
+    description: Job polling, perspective views, relational allocations, and lock/unlock
 
 paths:
   /:
     get:
-      tags:
-        - Health
-      operationId: getApiInfo
+      tags: [Health & Catalog]
+      operationId: getApiDirectory
       summary: API Directory
-      description: Returns service metadata and the list of available endpoints.
       responses:
         "200":
-          description: Service info and endpoint directory
+          description: API version and route catalog
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApiInfoResponse"
+                $ref: "#/components/schemas/GenericObject"
 
   /health:
     get:
-      tags:
-        - Health
+      tags: [Health & Catalog]
       operationId: getHealthLiveness
       summary: Liveness Check
-      description: Lightweight liveness probe intended for Render's Health Check Path.
       responses:
         "200":
           description: Service is alive
@@ -54,214 +57,99 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthLivenessResponse"
-              example:
-                status: ok
-                uptimeSec: 142
-                timestamp: "2026-12-01T06:45:00.123Z"
 
   /health/ready:
     get:
-      tags:
-        - Health
+      tags: [Health & Catalog]
       operationId: getHealthReadiness
-      summary: Readiness Check
-      description: >-
-        Deep readiness probe verifying PostgreSQL, Redis, fet-cl binary,
-        BullMQ queue counts, and process memory usage.
+      summary: Deep Readiness Check
       responses:
         "200":
-          description: All core dependencies are up and ready
+          description: PostgreSQL, Redis, and fet-cl are up
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthReadinessResponse"
-              example:
-                status: ready
-                uptimeSec: 142
-                memoryMb:
-                  rss: 98
-                  heapUsed: 44
-                queue:
-                  waiting: 0
-                  active: 0
-                  completed: 3
-                  failed: 0
-                checks:
-                  postgres:
-                    status: up
-                    latencyMs: 12
-                  redis:
-                    status: up
-                    latencyMs: 8
-                  fetEngine:
-                    status: up
-                    latencyMs: 95
-                    details: FET 7.14.0
-                timestamp: "2026-12-01T06:45:10.456Z"
+                $ref: "#/components/schemas/GenericObject"
         "503":
-          description: One or more dependencies are degraded or unreachable
+          description: One or more dependencies are degraded
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/HealthReadinessResponse"
+                $ref: "#/components/schemas/GenericObject"
 
-  /api/timetables/validate:
+  /api/fet/catalog:
+    get:
+      tags: [Health & Catalog]
+      operationId: getFetCatalog
+      summary: FET 7.14.0 Capabilities & Constraints Catalog
+      responses:
+        "200":
+          description: Engine modes, algorithm limits, CSV entities, views, and constraint definitions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      summary: List All Projects in Neon DB
+      responses:
+        "200":
+          description: Persisted timetable projects with entity and constraint counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
     post:
-      tags:
-        - Timetables
-      operationId: validateTimetablePayload
-      summary: Validate Timetable Payload
-      description: >-
-        Validates the timetable JSON payload against TimetablePayloadSchema and
-        returns the generated .fet XML without enqueueing a solver job.
+      tags: [Projects]
+      operationId: createProject
+      summary: Create Project (Empty or Full JSON Payload)
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TimetablePayload"
+              $ref: "#/components/schemas/GenericObject"
             example:
-              institutionName: Neptune University
-              timeLimitSeconds: 45
-              days:
-                - Monday
-                - Tuesday
-                - Wednesday
-              hours:
-                - "08:00-09:00"
-                - "09:00-10:00"
-                - "10:00-11:00"
-              teachers:
-                - Dr. Alice
-                - Prof. Bob
-              subjects:
-                - Algorithms
-                - Databases
-              studentGroups:
-                - CS-101
-                - CS-102
-              rooms:
-                - name: Room-A
-                  capacity: 40
-                - name: Lab-1
-                  capacity: 30
-              activities:
-                - id: 1
-                  teacher: Dr. Alice
-                  subject: Algorithms
-                  studentGroup: CS-101
-                  duration: 1
-                  preferredRooms:
-                    - Room-A
-                - id: 2
-                  teacher: Prof. Bob
-                  subject: Databases
-                  studentGroup: CS-102
-                  duration: 2
-                  preferredRooms:
-                    - Lab-1
-                    - Room-A
+              name: Fall 2026 Computer Science
+              slug: fall-2026-cs
+              mode: Official
+              comments: New academic term workspace
       responses:
-        "200":
-          description: Payload is valid and serialized XML is returned
+        "201":
+          description: Project created in Neon DB
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValidateResponse"
+                $ref: "#/components/schemas/GenericObject"
         "400":
-          description: Validation failed or malformed JSON body
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
-
-  /api/timetables/generate:
-    post:
-      tags:
-        - Timetables
-      operationId: generateTimetable
-      summary: Generate Timetable (JSON)
-      description: >-
-        Validates the timetable payload, builds .fet XML, creates a PENDING job
-        in PostgreSQL, and enqueues solving in BullMQ.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/TimetablePayload"
-            example:
-              institutionName: Neptune University
-              timeLimitSeconds: 45
-              days:
-                - Monday
-                - Tuesday
-                - Wednesday
-              hours:
-                - "08:00-09:00"
-                - "09:00-10:00"
-                - "10:00-11:00"
-              teachers:
-                - Dr. Alice
-                - Prof. Bob
-              subjects:
-                - Algorithms
-                - Databases
-              studentGroups:
-                - CS-101
-                - CS-102
-              rooms:
-                - name: Room-A
-                  capacity: 40
-                - name: Lab-1
-                  capacity: 30
-              activities:
-                - id: 1
-                  teacher: Dr. Alice
-                  subject: Algorithms
-                  studentGroup: CS-101
-                  duration: 1
-                  preferredRooms:
-                    - Room-A
-                - id: 2
-                  teacher: Prof. Bob
-                  subject: Databases
-                  studentGroup: CS-102
-                  duration: 2
-                  preferredRooms:
-                    - Lab-1
-                    - Room-A
-      responses:
-        "202":
-          description: Timetable generation job accepted and queued
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenerateAcceptedResponse"
-              example:
-                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
-                status: PENDING
-                generatedInputXml: '<?xml version="1.0" encoding="UTF-8"?>...'
-        "400":
-          description: Validation failed or malformed JSON body
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ValidationErrorResponse"
-        "503":
-          description: Job queue unavailable (Redis not connected)
+          description: Validation failed
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /api/timetables/import-fet:
+  /api/projects/import-fet:
     post:
-      tags:
-        - Timetables
-      operationId: importFetXml
-      summary: Import / Reverse-Engineer .fet XML
-      description: Parses any FET 5.x-7.x XML file into structured JSON entities, constraint counts, and stats.
+      tags: [Projects]
+      operationId: importFetIntoProject
+      summary: Import .fet XML Directly into Neon DB
+      parameters:
+        - name: slug
+          in: query
+          schema:
+            type: string
+        - name: name
+          in: query
+          schema:
+            type: string
+        - name: overwrite
+          in: query
+          schema:
+            type: boolean
+            default: false
       requestBody:
         required: true
         content:
@@ -271,164 +159,1193 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-                - xml
+              required: [xml]
               properties:
                 xml:
                   type: string
+                slug:
+                  type: string
+                name:
+                  type: string
       responses:
-        "200":
-          description: Parsed FET document structure
+        "201":
+          description: Project and all FET entities/constraints imported into Neon DB
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: "#/components/schemas/GenericObject"
         "400":
-          description: Invalid or missing .fet XML
+          description: Invalid .fet XML
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
-  /api/debug/raw-xml:
-    post:
-      tags:
-        - Timetables
-      operationId: debugRawFetXml
-      summary: Debug Raw .fet XML
-      description: >-
-        Enqueues a raw .fet XML document directly to the FET worker without
-        running JSON schema conversion.
+  /api/projects/{projectId}:
+    get:
+      tags: [Projects]
+      operationId: getProject
+      summary: Get Project Details & Counts (UUID or Slug)
       parameters:
-        - name: timeLimitSeconds
-          in: query
-          required: false
-          description: Optional solver time limit in seconds (5 to 300, default 45).
-          schema:
-            type: integer
-            minimum: 5
-            maximum: 300
-            default: 45
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Project metadata and counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      summary: Update Project Metadata
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
       requestBody:
         required: true
         content:
-          application/xml:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                mode:
+                  type: string
+                  enum: [Official, Mornings-Afternoons, Block-Planning, Terms]
+                comments:
+                  type: string
+      responses:
+        "200":
+          description: Project updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      tags: [Projects]
+      operationId: deleteProject
+      summary: Delete Project (Cascades All Data)
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Project deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/export/fet:
+    get:
+      tags: [Projects]
+      operationId: exportProjectFet
+      summary: Compile & Export Project as FET 7.14.0 .fet XML
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Valid FET 7.14.0 XML document
+          content:
+            application/xml:
+              schema:
+                type: string
+
+  /api/projects/{projectId}/export/json:
+    get:
+      tags: [Projects]
+      operationId: exportProjectJson
+      summary: Export Full Project Snapshot as JSON
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Complete normalized project snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/export/csv/{entity}:
+    get:
+      tags: [Projects]
+      operationId: exportProjectCsv
+      summary: Export Project Entity or Timetable as CSV
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: entity
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [teachers, students, subjects, rooms, activities, timetable]
+      responses:
+        "200":
+          description: CSV document
+          content:
+            text/csv:
+              schema:
+                type: string
+
+  /api/projects/{projectId}/import/csv/{entity}:
+    post:
+      tags: [Projects]
+      operationId: importProjectCsv
+      summary: Import CSV Rows Into Project
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: entity
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [subjects, activity-tags, teachers, rooms, students]
+      requestBody:
+        required: true
+        content:
+          text/csv:
             schema:
               type: string
             example: |
-              <?xml version="1.0" encoding="UTF-8"?>
-              <fet version="7.0.0">
-                <Institution_Name>Debug University</Institution_Name>
-                <Comments>Minimal raw XML test</Comments>
-                <Days_List>
-                  <Number_of_Days>1</Number_of_Days>
-                  <Day><Name>Monday</Name></Day>
-                </Days_List>
-                <Hours_List>
-                  <Number_of_Hours>2</Number_of_Hours>
-                  <Hour><Name>08:00-09:00</Name></Hour>
-                  <Hour><Name>09:00-10:00</Name></Hour>
-                </Hours_List>
-                <Subjects_List>
-                  <Subject><Name>Math</Name></Subject>
-                </Subjects_List>
-                <Activity_Tags_List></Activity_Tags_List>
-                <Teachers_List>
-                  <Teacher><Name>Dr. Alice</Name></Teacher>
-                </Teachers_List>
-                <Students_List>
-                  <Year><Name>CS-101</Name><Number_of_Students>25</Number_of_Students></Year>
-                </Students_List>
-                <Activities_List>
-                  <Activity>
-                    <Teacher>Dr. Alice</Teacher>
-                    <Subject>Math</Subject>
-                    <Students>CS-101</Students>
-                    <Duration>1</Duration>
-                    <Total_Duration>1</Total_Duration>
-                    <Id>1</Id>
-                    <Activity_Group_Id>0</Activity_Group_Id>
-                    <Active>true</Active>
-                  </Activity>
-                </Activities_List>
-                <Buildings_List></Buildings_List>
-                <Rooms_List>
-                  <Room><Name>Room-101</Name><Capacity>30</Capacity></Room>
-                </Rooms_List>
-                <Time_Constraints_List>
-                  <ConstraintBasicCompulsoryTime>
-                    <Weight_Percentage>100</Weight_Percentage>
-                    <Active>true</Active>
-                  </ConstraintBasicCompulsoryTime>
-                </Time_Constraints_List>
-                <Space_Constraints_List>
-                  <ConstraintBasicCompulsorySpace>
-                    <Weight_Percentage>100</Weight_Percentage>
-                    <Active>true</Active>
-                  </ConstraintBasicCompulsorySpace>
-                </Space_Constraints_List>
-              </fet>
+              Name,Long_Name,Code,Comments
+              CS501,Distributed Systems,CS501,Graduate elective
           application/json:
             schema:
               type: object
-              required:
-                - xml
+              required: [csv]
               properties:
-                xml:
+                csv:
                   type: string
-                  description: Raw .fet XML document containing <fet
+      responses:
+        "201":
+          description: CSV rows imported
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/statistics:
+    get:
+      tags: [Projects]
+      operationId: getProjectStatistics
+      summary: Pre-Solve FET Statistics & Qualification Audit
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Teacher/student/subject workloads, qualification audit, and feasibility warnings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/generate:
+    post:
+      tags: [Projects]
+      operationId: generateProjectTimetable
+      summary: Generate Single or Multiple Timetable Variants from Neon DB
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
                 timeLimitSeconds:
                   type: integer
                   minimum: 5
-                  maximum: 300
-                  default: 45
+                  maximum: 600
+                  default: 60
+                variants:
+                  type: integer
+                  minimum: 1
+                  maximum: 3
+                  default: 1
+                randomSeed:
+                  $ref: "#/components/schemas/RandomSeed"
+            example:
+              timeLimitSeconds: 60
+              variants: 1
       responses:
         "202":
-          description: Raw XML job accepted and queued
+          description: Solver job(s) queued
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RawXmlAcceptedResponse"
-              example:
-                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
-                status: PENDING
-        "400":
-          description: Missing/invalid .fet XML or out-of-range timeLimitSeconds
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
         "503":
-          description: Job queue unavailable (Redis not connected)
+          description: Redis queue unavailable
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/jobs:
+    get:
+      tags: [Projects]
+      operationId: listProjectJobs
+      summary: List Solver Jobs for Project
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Project solve history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/timetable/latest:
+    get:
+      tags: [Projects]
+      operationId: getProjectLatestTimetable
+      summary: Get Latest Solved Timetable for Project
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Latest completed timetable result and multi-views
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "404":
+          description: No completed timetable found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/days:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listProjectDays
+      summary: List Ordered Days
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Ordered days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    put:
+      tags: [FET Data CRUD]
+      operationId: replaceProjectDays
+      summary: Replace Ordered Days
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: {}
+            example:
+              items:
+                - { name: Mon, longName: Monday }
+                - { name: Tue, longName: Tuesday }
+      responses:
+        "200":
+          description: Days replaced
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/hours:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listProjectHours
+      summary: List Ordered Hours
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Ordered hours
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    put:
+      tags: [FET Data CRUD]
+      operationId: replaceProjectHours
+      summary: Replace Ordered Hours
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: {}
+      responses:
+        "200":
+          description: Hours replaced
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/buildings:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listBuildings
+      summary: List Buildings
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Buildings list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createBuilding
+      summary: Create Building
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              name: Innovation Hall
+              code: INN
+              comments: New engineering wing
+      responses:
+        "201":
+          description: Building created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/buildings/{buildingId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateBuilding
+      summary: Update Building
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: buildingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Building updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteBuilding
+      summary: Delete Building
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: buildingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Building deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/rooms:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listRooms
+      summary: List Real & Virtual Rooms
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: building
+          in: query
+          schema:
+            type: string
+        - name: virtual
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Rooms list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createRoom
+      summary: Create Real or Virtual Room
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              name: ENG-305
+              buildingName: Engineering Block
+              capacity: 45
+              virtual: false
+      responses:
+        "201":
+          description: Room created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/rooms/{roomId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateRoom
+      summary: Update Room
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Room updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteRoom
+      summary: Delete Room
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Room deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/subjects:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listSubjects
+      summary: List Subjects
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Subjects list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createSubject
+      summary: Create Subject
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              name: CS501-DistSys
+              longName: Distributed Systems
+              code: CS501
+      responses:
+        "201":
+          description: Subject created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/subjects/{subjectId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateSubject
+      summary: Update Subject
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: subjectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Subject updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteSubject
+      summary: Delete Subject
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: subjectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subject deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/activity-tags:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listActivityTags
+      summary: List Activity Tags
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Activity tags list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createActivityTag
+      summary: Create Activity Tag
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              name: Workshop
+              printable: true
+      responses:
+        "201":
+          description: Activity tag created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/activity-tags/{tagId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateActivityTag
+      summary: Update Activity Tag
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: tagId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Activity tag updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteActivityTag
+      summary: Delete Activity Tag
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: tagId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Activity tag deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/teachers:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listTeachers
+      summary: List Teachers
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Teachers list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createTeacher
+      summary: Create Teacher
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              name: Dr. Ada Lovelace
+              code: AL
+              targetNumberOfHours: 8
+              qualifiedSubjects: [CS101-Intro, CS201-DSA]
+      responses:
+        "201":
+          description: Teacher created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/teachers/{teacherId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateTeacher
+      summary: Update Teacher
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: teacherId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Teacher updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteTeacher
+      summary: Delete Teacher
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: teacherId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Teacher deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/students:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listStudents
+      summary: List Student Sets (Flat + 3-Level Year/Group/Subgroup Tree)
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Flat studentSets and nested tree
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createStudentSet
+      summary: Create Year, Group, or Subgroup
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              level: YEAR
+              name: Year-5-MSc
+              numberOfStudents: 35
+      responses:
+        "201":
+          description: Student set created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/students/{studentSetId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateStudentSet
+      summary: Update Student Set
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: studentSetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Student set updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteStudentSet
+      summary: Delete Student Set
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: studentSetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Student set deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/activities:
+    get:
+      tags: [FET Data CRUD]
+      operationId: listActivities
+      summary: List & Filter Activities
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: teacher
+          in: query
+          schema:
+            type: string
+        - name: subject
+          in: query
+          schema:
+            type: string
+        - name: student
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: active
+          in: query
+          schema:
+            type: boolean
+        - name: activityGroupId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Activities list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [FET Data CRUD]
+      operationId: createActivity
+      summary: Create Activity or Split Subactivities (FET Add Activity)
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              subject: CS201-DSA
+              teachers: [Dr. Alice Morgan]
+              students: [Y2-CS]
+              activityTags: [Lecture]
+              splitDurations: [2, 1]
+              minDaysBetween: 1
+              minDaysWeight: 100
+      responses:
+        "201":
+          description: Activity or split subactivities created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/activities/{activityId}:
+    patch:
+      tags: [FET Data CRUD]
+      operationId: updateActivity
+      summary: Update Activity
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: activityId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Activity updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [FET Data CRUD]
+      operationId: deleteActivity
+      summary: Delete Activity
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: activityId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Activity deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/constraints:
+    get:
+      tags: [Constraints]
+      operationId: listConstraints
+      summary: List Project Time & Space Constraints
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [TIME, SPACE]
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: active
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Constraints list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [Constraints]
+      operationId: createConstraint
+      summary: Create Any FET Time or Space Constraint
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+            example:
+              category: TIME
+              constraintType: ConstraintTeacherMaxHoursDaily
+              weightPercentage: 100
+              active: true
+              payload:
+                Teacher_Name: Dr. Alice Morgan
+                Maximum_Hours_Daily: 4
+              comments: Cap teaching load
+      responses:
+        "201":
+          description: Constraint created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/constraints/{constraintId}:
+    patch:
+      tags: [Constraints]
+      operationId: updateConstraint
+      summary: Update or Toggle Constraint
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: constraintId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Constraint updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      tags: [Constraints]
+      operationId: deleteConstraint
+      summary: Delete Constraint
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: constraintId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Constraint deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/timetables/validate:
+    post:
+      tags: [Timetables]
+      operationId: validateTimetablePayload
+      summary: Validate Timetable Payload & Preview XML
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Valid payload and generated .fet XML
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/timetables/generate:
+    post:
+      tags: [Timetables]
+      operationId: generateStatelessTimetable
+      summary: Generate Timetable from Stateless JSON
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "202":
+          description: Job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/timetables/import-fet:
+    post:
+      tags: [Timetables]
+      operationId: importFetStateless
+      summary: Reverse-Engineer .fet XML to JSON (Stateless)
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+      responses:
+        "200":
+          description: Parsed FET JSON structure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/debug/raw-xml:
+    post:
+      tags: [Timetables]
+      operationId: debugRawFetXml
+      summary: Enqueue Raw .fet XML Directly
+      parameters:
+        - name: timeLimitSeconds
+          in: query
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 600
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+      responses:
+        "202":
+          description: Raw XML job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
 
   /api/examples:
     get:
-      tags:
-        - Examples
+      tags: [Examples]
       operationId: listExamples
-      summary: List Built-In & Official FET Examples
-      description: Lists all built-in and official FET datasets with entity and constraint counts.
+      summary: List Built-In & Official FET Datasets
       responses:
         "200":
-          description: List of available example datasets
+          description: 8 built-in master and official FET datasets
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: "#/components/schemas/GenericObject"
 
   /api/examples/{exampleId}:
     get:
-      tags:
-        - Examples
+      tags: [Examples]
       operationId: getExample
       summary: Get Example Dataset Details
-      description: Returns the full JSON payload, .fet XML, and imported stats for an example dataset.
       parameters:
         - name: exampleId
           in: path
@@ -438,26 +1355,17 @@ paths:
           example: full-university-ingestion
       responses:
         "200":
-          description: Full example dataset payload and XML
+          description: Full JSON, XML, and imported summary
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-        "404":
-          description: Example dataset not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
 
   /api/examples/{exampleId}/run:
     post:
-      tags:
-        - Examples
+      tags: [Examples]
       operationId: runExample
-      summary: Run Built-In Example Dataset
-      description: Enqueues a built-in or official FET dataset through fet-cl and persists results in PostgreSQL and Redis.
+      summary: Run Built-In or Official FET Dataset
       parameters:
         - name: exampleId
           in: path
@@ -467,188 +1375,85 @@ paths:
           example: full-university-ingestion
         - name: timeLimitSeconds
           in: query
-          required: false
           schema:
             type: integer
             minimum: 5
             maximum: 600
       responses:
         "202":
-          description: Example job accepted and queued
+          description: Example solve job queued
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RawXmlAcceptedResponse"
-        "400":
-          description: Invalid timeLimitSeconds
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Example dataset not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "503":
-          description: Job queue unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
 
   /api/jobs:
     get:
-      tags:
-        - Jobs
+      tags: [Jobs & Views]
       operationId: listJobs
-      summary: List Recent Jobs
-      description: >-
-        Lists recent timetable jobs ordered by created_at DESC without large
-        result XML or log blobs.
+      summary: List Recent Solver Jobs
       parameters:
         - name: limit
           in: query
-          required: false
-          description: Number of jobs to return (clamped between 1 and 100, default 20).
           schema:
             type: integer
-            minimum: 1
-            maximum: 100
             default: 20
         - name: status
           in: query
-          required: false
-          description: Optional case-insensitive job status filter.
           schema:
             type: string
-            enum:
-              - PENDING
-              - RUNNING
-              - DONE
-              - FAILED
+            enum: [PENDING, RUNNING, DONE, FAILED]
       responses:
         "200":
-          description: List of recent jobs
+          description: Recent jobs list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/JobListResponse"
-        "400":
-          description: Invalid status filter
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
 
   /api/jobs/{jobId}:
     get:
-      tags:
-        - Jobs
-      operationId: getJobStatus
-      summary: Get Job Status / Result
-      description: >-
-        Polls a job by UUID (Redis cache first with PostgreSQL fallback and
-        automatic 24h Redis cache backfill for completed jobs).
+      tags: [Jobs & Views]
+      operationId: getJob
+      summary: Get Job Status & Enriched Timetable Result
       parameters:
-        - name: jobId
-          in: path
-          required: true
-          description: UUID of the timetable job.
-          schema:
-            type: string
-            format: uuid
-          example: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+        - $ref: "#/components/parameters/JobIdParam"
       responses:
         "200":
-          description: Job status and result payload
+          description: Job status and result
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/JobDetailResponse"
-        "400":
-          description: Invalid jobId format (expected UUID)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Job not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-
+                $ref: "#/components/schemas/GenericObject"
     delete:
-      tags:
-        - Jobs
+      tags: [Jobs & Views]
       operationId: deleteJob
-      summary: Delete Job
-      description: >-
-        Deletes a job record from PostgreSQL, evicts its Redis cache entry, and
-        removes any queued BullMQ job if still waiting.
+      summary: Delete Job Record & Cache
       parameters:
-        - name: jobId
-          in: path
-          required: true
-          description: UUID of the timetable job.
-          schema:
-            type: string
-            format: uuid
-          example: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
+        - $ref: "#/components/parameters/JobIdParam"
       responses:
         "200":
-          description: Job deleted successfully
+          description: Job deleted
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DeleteJobResponse"
-              example:
-                deleted: true
-                jobId: 6f3e2e1a-9b4a-4b92-b9b2-21a7c45e1120
-        "400":
-          description: Invalid jobId format (expected UUID)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Job not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
 
   /api/jobs/{jobId}/views/{viewType}:
     get:
-      tags:
-        - Jobs
+      tags: [Jobs & Views]
       operationId: getJobView
-      summary: Get FET Perspective View
-      description: Returns teacher, student, room, day, or soft-conflict views for a completed job.
+      summary: Get FET Perspective View (Teachers/Students/Rooms/Days/Conflicts)
       parameters:
-        - name: jobId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/JobIdParam"
         - name: viewType
           in: path
           required: true
           schema:
             type: string
-            enum:
-              - teachers
-              - students
-              - rooms
-              - days
-              - conflicts
+            enum: [teachers, students, rooms, days, conflicts]
         - name: name
           in: query
-          required: false
-          description: Optional entity name filter (for teachers, students, rooms, or days).
           schema:
             type: string
       responses:
@@ -657,449 +1462,149 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
-        "400":
-          description: Invalid jobId or viewType
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/jobs/{jobId}/allocations:
+    get:
+      tags: [Jobs & Views]
+      operationId: getJobAllocations
+      summary: Query Normalized Solved Placements from Neon DB
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+        - name: day
+          in: query
+          schema:
+            type: string
+        - name: room
+          in: query
+          schema:
+            type: string
+        - name: building
+          in: query
+          schema:
+            type: string
+        - name: subject
+          in: query
+          schema:
+            type: string
+        - name: teacher
+          in: query
+          schema:
+            type: string
+        - name: student
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Filtered allocation rows from PostgreSQL
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "404":
-          description: Job not found
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/jobs/{jobId}/lock:
+    post:
+      tags: [Jobs & Views]
+      operationId: lockJobTimetable
+      summary: Lock Solved Activities in Time and/or Space (FET Lock)
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                activityIds:
+                  type: array
+                  items:
+                    type: integer
+                lockTime:
+                  type: boolean
+                  default: true
+                lockSpace:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: Locking constraints written to project
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
-        "409":
-          description: Job not DONE yet
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/jobs/{jobId}/unlock:
+    post:
+      tags: [Jobs & Views]
+      operationId: unlockJobTimetable
+      summary: Unlock Locked Activities from Job (FET Unlock)
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      responses:
+        "200":
+          description: Lock constraints removed
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/GenericObject"
 
 components:
+  parameters:
+    ProjectIdParam:
+      name: projectId
+      in: path
+      required: true
+      description: Project UUID or slug (e.g. full-university-ingestion, official-anna-university)
+      schema:
+        type: string
+      example: full-university-ingestion
+    JobIdParam:
+      name: jobId
+      in: path
+      required: true
+      description: Job UUID
+      schema:
+        type: string
+        format: uuid
+
   schemas:
-    ApiInfoResponse:
+    GenericObject:
       type: object
-      required:
-        - name
-        - version
-        - status
-        - endpoints
-      properties:
-        name:
-          type: string
-          example: fet-timetabling-api
-        version:
-          type: string
-          example: 1.0.0
-        status:
-          type: string
-          example: ok
-        endpoints:
-          type: array
-          items:
-            type: object
-            required:
-              - method
-              - path
-              - summary
-            properties:
-              method:
-                type: string
-              path:
-                type: string
-              summary:
-                type: string
+      additionalProperties: true
 
     HealthLivenessResponse:
       type: object
-      required:
-        - status
-        - uptimeSec
-        - timestamp
+      required: [status, uptimeSec, timestamp]
       properties:
         status:
           type: string
           example: ok
         uptimeSec:
           type: integer
-          example: 142
         timestamp:
           type: string
           format: date-time
 
-    CheckResult:
+    RandomSeed:
       type: object
-      required:
-        - status
-        - latencyMs
+      required: [s10, s11, s12, s20, s21, s22]
       properties:
-        status:
-          type: string
-          enum:
-            - up
-            - down
-        latencyMs:
-          type: number
-        details:
-          type: string
-
-    HealthReadinessResponse:
-      type: object
-      required:
-        - status
-        - uptimeSec
-        - memoryMb
-        - queue
-        - checks
-        - timestamp
-      properties:
-        status:
-          type: string
-          enum:
-            - ready
-            - degraded
-        uptimeSec:
-          type: integer
-        memoryMb:
-          type: object
-          required:
-            - rss
-            - heapUsed
-          properties:
-            rss:
-              type: number
-            heapUsed:
-              type: number
-        queue:
-          type: object
-          nullable: true
-          additionalProperties:
-            type: integer
-        checks:
-          type: object
-          required:
-            - postgres
-            - redis
-            - fetEngine
-          properties:
-            postgres:
-              $ref: "#/components/schemas/CheckResult"
-            redis:
-              $ref: "#/components/schemas/CheckResult"
-            fetEngine:
-              $ref: "#/components/schemas/CheckResult"
-        timestamp:
-          type: string
-          format: date-time
-
-    RoomInput:
-      type: object
-      required:
-        - name
-        - capacity
-      properties:
-        name:
-          type: string
-          minLength: 1
-        capacity:
-          type: integer
-          minimum: 1
-
-    ActivityInput:
-      type: object
-      required:
-        - id
-        - teacher
-        - subject
-        - studentGroup
-      properties:
-        id:
-          type: integer
-          minimum: 1
-        teacher:
-          type: string
-          minLength: 1
-        subject:
-          type: string
-          minLength: 1
-        studentGroup:
-          type: string
-          minLength: 1
-        duration:
-          type: integer
-          minimum: 1
-          default: 1
-        preferredRooms:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-
-    TimetablePayload:
-      type: object
-      required:
-        - days
-        - hours
-        - teachers
-        - subjects
-        - studentGroups
-        - rooms
-        - activities
-      properties:
-        institutionName:
-          type: string
-          minLength: 1
-          default: University
-        timeLimitSeconds:
-          type: integer
-          minimum: 5
-          maximum: 300
-          default: 45
-        days:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-        hours:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-        teachers:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-        subjects:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-        studentGroups:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            minLength: 1
-        rooms:
-          type: array
-          minItems: 1
-          items:
-            $ref: "#/components/schemas/RoomInput"
-        activities:
-          type: array
-          minItems: 1
-          items:
-            $ref: "#/components/schemas/ActivityInput"
-
-    ValidateResponse:
-      type: object
-      required:
-        - valid
-        - generatedInputXml
-      properties:
-        valid:
-          type: boolean
-          example: true
-        generatedInputXml:
-          type: string
-
-    GenerateAcceptedResponse:
-      type: object
-      required:
-        - jobId
-        - status
-        - generatedInputXml
-      properties:
-        jobId:
-          type: string
-          format: uuid
-        status:
-          type: string
-          enum:
-            - PENDING
-        generatedInputXml:
-          type: string
-
-    RawXmlAcceptedResponse:
-      type: object
-      required:
-        - jobId
-        - status
-      properties:
-        jobId:
-          type: string
-          format: uuid
-        status:
-          type: string
-          enum:
-            - PENDING
-
-    ScheduledSlot:
-      type: object
-      required:
-        - activityId
-        - day
-        - hour
-        - room
-      properties:
-        activityId:
-          type: integer
-        day:
-          type: string
-        hour:
-          type: string
-        room:
-          type: string
-          nullable: true
-
-    JobResultPayload:
-      type: object
-      required:
-        - schedule
-        - rawActivitiesXml
-        - logs
-      properties:
-        schedule:
-          type: array
-          items:
-            $ref: "#/components/schemas/ScheduledSlot"
-        rawActivitiesXml:
-          type: string
-        logs:
-          type: string
-
-    JobSummary:
-      type: object
-      required:
-        - jobId
-        - status
-        - error
-        - createdAt
-        - updatedAt
-      properties:
-        jobId:
-          type: string
-          format: uuid
-        status:
-          type: string
-          enum:
-            - PENDING
-            - RUNNING
-            - DONE
-            - FAILED
-        error:
-          type: string
-          nullable: true
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    JobListResponse:
-      type: object
-      required:
-        - count
-        - jobs
-      properties:
-        count:
-          type: integer
-        jobs:
-          type: array
-          items:
-            $ref: "#/components/schemas/JobSummary"
-
-    JobDetailResponse:
-      type: object
-      required:
-        - jobId
-        - status
-        - source
-        - result
-        - error
-      properties:
-        jobId:
-          type: string
-          format: uuid
-        status:
-          type: string
-          enum:
-            - PENDING
-            - RUNNING
-            - DONE
-            - FAILED
-        source:
-          type: string
-          enum:
-            - redis-cache
-            - postgres
-        result:
-          $ref: "#/components/schemas/JobResultPayload"
-          nullable: true
-        error:
-          type: string
-          nullable: true
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    DeleteJobResponse:
-      type: object
-      required:
-        - deleted
-        - jobId
-      properties:
-        deleted:
-          type: boolean
-          example: true
-        jobId:
-          type: string
-          format: uuid
+        s10: { type: integer }
+        s11: { type: integer }
+        s12: { type: integer }
+        s20: { type: integer }
+        s21: { type: integer }
+        s22: { type: integer }
 
     ErrorResponse:
       type: object
-      required:
-        - error
+      required: [error]
       properties:
         error:
           type: string
-        allowed:
-          type: array
-          items:
-            type: string
-
-    ValidationErrorResponse:
-      type: object
-      required:
-        - error
-        - details
-      properties:
-        error:
-          type: string
-          example: Validation failed
         details:
           type: object
-          properties:
-            formErrors:
-              type: array
-              items:
-                type: string
-            fieldErrors:
-              type: object
-              additionalProperties:
-                type: array
-                items:
-                  type: string
+          nullable: true
+          additionalProperties: true
