@@ -1,0 +1,119 @@
+name: Slack Notify on SonarCloud Errors
+
+on:
+  check_run:
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  notify-sonarcloud-error:
+    name: Send SonarCloud Error Alert to Slack
+    if: >-
+      (github.event.check_run.app.slug == 'sonarqubecloud' ||
+       github.event.check_run.app.slug == 'sonarcloud' ||
+       contains(github.event.check_run.name, 'Sonar')) &&
+      github.event.check_run.conclusion != 'success' &&
+      github.event.check_run.conclusion != 'neutral' &&
+      github.event.check_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Post SonarCloud failure alert to Slack
+        shell: bash
+        env:
+          SLACK_SONARCLOUD_WEBHOOK_URL: ${{ secrets.SLACK_SONARCLOUD_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          REPO_NAME: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          CHECK_NAME: ${{ github.event.check_run.name }}
+          CHECK_CONCLUSION: ${{ github.event.check_run.conclusion }}
+          CHECK_TITLE: ${{ github.event.check_run.output.title }}
+          CHECK_SUMMARY: ${{ github.event.check_run.output.summary }}
+          DETAILS_URL: ${{ github.event.check_run.details_url }}
+          HTML_URL: ${{ github.event.check_run.html_url }}
+          HEAD_BRANCH: ${{ github.event.check_run.check_suite.head_branch }}
+          HEAD_SHA: ${{ github.event.check_run.head_sha }}
+          PR_NUMBER: ${{ github.event.check_run.pull_requests[0].number }}
+        run: |
+          set -euo pipefail
+
+          WEBHOOK_URL="${SLACK_SONARCLOUD_WEBHOOK_URL:-${SLACK_WEBHOOK_URL:-}}"
+          if [[ -z "${WEBHOOK_URL}" ]]; then
+            echo "::error::Neither SLACK_SONARCLOUD_WEBHOOK_URL nor SLACK_WEBHOOK_URL secret is set."
+            exit 1
+          fi
+
+          REPORT_URL="${DETAILS_URL:-${HTML_URL}}"
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          COMMIT_URL="${SERVER_URL}/${REPO_NAME}/commit/${HEAD_SHA}"
+          BRANCH_LABEL="${HEAD_BRANCH:-detached}"
+          TITLE_LABEL="${CHECK_TITLE:-Quality Gate failed}"
+
+          if [[ -n "${PR_NUMBER:-}" ]]; then
+            PR_FIELD="<${SERVER_URL}/${REPO_NAME}/pull/${PR_NUMBER}|#${PR_NUMBER}>"
+          else
+            PR_FIELD="N/A"
+          fi
+
+          TRIMMED_SUMMARY="$(printf '%s' "${CHECK_SUMMARY:-}" | head -c 800)"
+
+          PAYLOAD="$(jq -n \
+            --arg repo "${REPO_NAME}" \
+            --arg check_name "${CHECK_NAME}" \
+            --arg conclusion "${CHECK_CONCLUSION}" \
+            --arg title "${TITLE_LABEL}" \
+            --arg report_url "${REPORT_URL}" \
+            --arg branch "${BRANCH_LABEL}" \
+            --arg short_sha "${SHORT_SHA}" \
+            --arg commit_url "${COMMIT_URL}" \
+            --arg pr_field "${PR_FIELD}" \
+            --arg summary "${TRIMMED_SUMMARY}" \
+            '{
+              text: ("SonarCloud alert (" + $conclusion + ") in " + $repo + " [" + $branch + "]: " + $title + " (" + $report_url + ")"),
+              blocks: (
+                [
+                  {
+                    type: "header",
+                    text: {
+                      type: "plain_text",
+                      text: ("SonarCloud Alert: " + $title),
+                      emoji: true
+                    }
+                  },
+                  {
+                    type: "section",
+                    fields: [
+                      { type: "mrkdwn", text: ("*Repository:*\n`" + $repo + "`") },
+                      { type: "mrkdwn", text: ("*Branch:*\n`" + $branch + "`") },
+                      { type: "mrkdwn", text: ("*Pull Request:*\n" + $pr_field) },
+                      { type: "mrkdwn", text: ("*Commit:*\n<" + $commit_url + "|`" + $short_sha + "`>") },
+                      { type: "mrkdwn", text: ("*Check:*\n" + $check_name) },
+                      { type: "mrkdwn", text: ("*Status:*\n`" + $conclusion + "`") }
+                    ]
+                  }
+                ]
+                + (if ($summary | length) > 0 then [{
+                    type: "section",
+                    text: {
+                      type: "mrkdwn",
+                      text: ("*Details:*\n" + $summary)
+                    }
+                  }] else [] end)
+                + [{
+                    type: "section",
+                    text: {
+                      type: "mrkdwn",
+                      text: ("*<" + $report_url + "|Open SonarCloud Report>*")
+                    }
+                  }]
+              )
+            }')"
+
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            -fsSL -X POST \
+            -H "Content-Type: application/json" \
+            --data "${PAYLOAD}" \
+            "${WEBHOOK_URL}"
+          echo "Slack SonarCloud error alert sent for ${REPO_NAME}@${SHORT_SHA}."
