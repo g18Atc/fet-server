@@ -23,7 +23,7 @@ jobs:
       - name: Post SonarCloud failure alert to Slack
         shell: bash
         env:
-          SLACK_SONARCLOUD_WEBHOOK_URL: ${{ secrets.SLACK_SONARCLOUD_WEBHOOK_URL }}
+          SLACK_SONARCLOUD_WEBHOOK_URL: ${{ secrets.SONAQUBE_SLACK }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           REPO_NAME: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
@@ -41,7 +41,7 @@ jobs:
 
           WEBHOOK_URL="${SLACK_SONARCLOUD_WEBHOOK_URL:-${SLACK_WEBHOOK_URL:-}}"
           if [[ -z "${WEBHOOK_URL}" ]]; then
-            echo "::error::Neither SLACK_SONARCLOUD_WEBHOOK_URL nor SLACK_WEBHOOK_URL secret is set."
+            echo "::error::Neither SONAQUBE_SLACK nor SLACK_WEBHOOK_URL secret is set."
             exit 1
           fi
 
