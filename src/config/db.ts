@@ -1,9 +1,15 @@
 import { Pool } from 'pg';
 
+const dbUrl = process.env.DATABASE_URL || '';
+const needsSsl =
+  process.env.NODE_ENV === 'production' ||
+  dbUrl.includes('neon.tech') ||
+  dbUrl.includes('sslmode=');
+
 export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-  max: 5, // Keep pool small for free-tier Postgres limits
+  connectionString: dbUrl || undefined,
+  ssl: needsSsl ? { rejectUnauthorized: false } : false,
+  max: 5, // Keep pool small for free-tier Postgres / Neon limits
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
 });
@@ -14,6 +20,134 @@ pool.on('error', (err) => {
 
 export async function initDb() {
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id UUID PRIMARY KEY,
+      slug VARCHAR(120) UNIQUE NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      mode VARCHAR(40) NOT NULL DEFAULT 'Official',
+      fet_version VARCHAR(32) NOT NULL DEFAULT '7.14.0',
+      comments TEXT NOT NULL DEFAULT '',
+      source VARCHAR(64) NOT NULL DEFAULT 'api',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS project_days (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      sort_order INT NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS project_hours (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      sort_order INT NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS buildings (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      code VARCHAR(64) NOT NULL DEFAULT '',
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS rooms (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      building_id UUID REFERENCES buildings(id) ON DELETE SET NULL,
+      building_name VARCHAR(255) NOT NULL DEFAULT '',
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      code VARCHAR(64) NOT NULL DEFAULT '',
+      capacity INT NOT NULL DEFAULT 30,
+      is_virtual BOOLEAN NOT NULL DEFAULT FALSE,
+      sets_of_real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb,
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS subjects (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      code VARCHAR(64) NOT NULL DEFAULT '',
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_tags (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      printable BOOLEAN NOT NULL DEFAULT TRUE,
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS teachers (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      code VARCHAR(64) NOT NULL DEFAULT '',
+      target_number_of_hours INT NOT NULL DEFAULT 0,
+      qualified_subjects JSONB NOT NULL DEFAULT '[]'::jsonb,
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS student_sets (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      parent_id UUID REFERENCES student_sets(id) ON DELETE CASCADE,
+      level VARCHAR(16) NOT NULL CHECK (level IN ('YEAR', 'GROUP', 'SUBGROUP')),
+      name VARCHAR(255) NOT NULL,
+      long_name VARCHAR(255) NOT NULL DEFAULT '',
+      number_of_students INT NOT NULL DEFAULT 0,
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS activities (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      fet_activity_id INT NOT NULL,
+      activity_group_id INT NOT NULL DEFAULT 0,
+      subject_name VARCHAR(255) NOT NULL,
+      teachers JSONB NOT NULL DEFAULT '[]'::jsonb,
+      students JSONB NOT NULL DEFAULT '[]'::jsonb,
+      activity_tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+      duration INT NOT NULL DEFAULT 1,
+      total_duration INT NOT NULL DEFAULT 1,
+      number_of_students INT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      comments TEXT NOT NULL DEFAULT '',
+      UNIQUE (project_id, fet_activity_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS constraints (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      category VARCHAR(10) NOT NULL CHECK (category IN ('TIME', 'SPACE')),
+      constraint_type VARCHAR(120) NOT NULL,
+      weight_percentage NUMERIC(5,2) NOT NULL DEFAULT 100.00,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+      comments TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS timetable_jobs (
       id UUID PRIMARY KEY,
       status VARCHAR(20) NOT NULL,
@@ -22,10 +156,40 @@ export async function initDb() {
       created_at TIMESTAMPTZ DEFAULT NOW(),
       updated_at TIMESTAMPTZ DEFAULT NOW()
     );
-  `);
 
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_timetable_jobs_created_at
-    ON timetable_jobs (created_at DESC);
+    ALTER TABLE timetable_jobs ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects(id) ON DELETE SET NULL;
+    ALTER TABLE timetable_jobs ADD COLUMN IF NOT EXISTS random_seed JSONB;
+    ALTER TABLE timetable_jobs ADD COLUMN IF NOT EXISTS time_limit_seconds INT;
+    ALTER TABLE timetable_jobs ADD COLUMN IF NOT EXISTS soft_conflict_weight NUMERIC(10,2);
+    ALTER TABLE timetable_jobs ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE;
+
+    CREATE TABLE IF NOT EXISTS timetable_allocations (
+      id UUID PRIMARY KEY,
+      job_id UUID NOT NULL REFERENCES timetable_jobs(id) ON DELETE CASCADE,
+      project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+      fet_activity_id INT NOT NULL,
+      day_name VARCHAR(120) NOT NULL,
+      hour_name VARCHAR(120) NOT NULL,
+      room_name VARCHAR(255),
+      building_name VARCHAR(255),
+      subject_name VARCHAR(255) NOT NULL DEFAULT '',
+      teachers JSONB NOT NULL DEFAULT '[]'::jsonb,
+      students JSONB NOT NULL DEFAULT '[]'::jsonb,
+      activity_tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+      duration INT NOT NULL DEFAULT 1,
+      is_time_locked BOOLEAN NOT NULL DEFAULT FALSE,
+      is_space_locked BOOLEAN NOT NULL DEFAULT FALSE,
+      UNIQUE (job_id, fet_activity_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_project_days_proj ON project_days (project_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_project_hours_proj ON project_hours (project_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_rooms_proj ON rooms (project_id);
+    CREATE INDEX IF NOT EXISTS idx_student_sets_proj ON student_sets (project_id, level, parent_id);
+    CREATE INDEX IF NOT EXISTS idx_activities_proj ON activities (project_id, fet_activity_id);
+    CREATE INDEX IF NOT EXISTS idx_constraints_proj ON constraints (project_id, category, constraint_type);
+    CREATE INDEX IF NOT EXISTS idx_timetable_jobs_created_at ON timetable_jobs (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_timetable_jobs_project ON timetable_jobs (project_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_allocations_job ON timetable_allocations (job_id, day_name, hour_name);
   `);
 }
