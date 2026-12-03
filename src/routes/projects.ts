@@ -11,9 +11,13 @@ import {
   ingestPayloadJsonToDb,
   listProjects,
   loadProjectSnapshot,
+  mapProjectRow,
   resolveProject,
   slugify,
-} from '../services/projectService';
+} from '../services/projectService.js';
+
+
+
 import { FetModeSchema, RandomSeedSchema, TimetablePayloadSchema } from '../xml/schema';
 import { asyncHandler, enqueueJob } from './utils';
 
@@ -38,12 +42,46 @@ const GenerateProjectSchema = z.object({
   randomSeed: RandomSeedSchema.optional(),
 });
 
+const ProjectPaginationQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  search: z.string().trim().max(200).optional(),
+});
+
 // List all projects in Neon DB
 projectsRouter.get(
   '/api/projects',
-  asyncHandler(async (_req, res) => {
-    const projects = await listProjects();
-    return res.json({ count: projects.length, projects });
+  asyncHandler(async (req, res) => {
+    const parsed = ProjectPaginationQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid pagination parameters',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const paginationEnabled = ['limit', 'offset', 'search'].some(
+      (key) => req.query[key] !== undefined
+    );
+    const pagination = {
+      limit: parsed.data.limit ?? 50,
+      offset: parsed.data.offset ?? 0,
+      search: parsed.data.search,
+    };
+    const result = await listProjects(paginationEnabled ? pagination : undefined);
+
+    return res.json({
+      count: result.total,
+      projects: result.projects,
+      ...(paginationEnabled
+        ? {
+            pagination: {
+              ...pagination,
+              total: result.total,
+            },
+          }
+        : {}),
+    });
   })
 );
 
@@ -66,7 +104,21 @@ projectsRouter.post(
         source: 'api-json',
         overwriteBySlug: overwrite,
       });
-      return res.status(201).json(created);
+
+      const { rows: projectRows } = await pool.query(
+        `SELECT * FROM projects WHERE id = $1`,
+        [created.projectId]
+      );
+
+      if (projectRows.length === 0) {
+        throw new Error('Imported project could not be retrieved');
+      }
+
+      return res.status(201).json({
+        ...mapProjectRow(projectRows[0]),
+        stats: created.stats,
+        constraintSummary: created.constraintSummary,
+      });
     }
 
     const parsed = CreateEmptyProjectSchema.safeParse(req.body);
@@ -86,17 +138,7 @@ projectsRouter.post(
       [id, finalSlug, parsed.data.name, parsed.data.mode, parsed.data.comments]
     );
 
-    const p = rows[0];
-    return res.status(201).json({
-      id: p.id,
-      slug: p.slug,
-      name: p.name,
-      mode: p.mode,
-      fetVersion: p.fet_version,
-      comments: p.comments,
-      source: p.source,
-      createdAt: p.created_at,
-    });
+    return res.status(201).json(mapProjectRow(rows[0]));
   })
 );
 
@@ -125,7 +167,21 @@ projectsRouter.post(
         source: 'fet-xml-import',
         overwriteBySlug,
       });
-      return res.status(201).json(result);
+
+      const { rows: projectRows } = await pool.query(
+        `SELECT * FROM projects WHERE id = $1`,
+        [result.projectId]
+      );
+
+      if (projectRows.length === 0) {
+        throw new Error('Imported project could not be retrieved');
+      }
+
+      return res.status(201).json({
+        ...mapProjectRow(projectRows[0]),
+        stats: result.stats,
+        constraintSummary: result.constraintSummary,
+      });
     } catch (err: any) {
       return res.status(400).json({ error: err.message || 'Failed to import .fet XML' });
     }
@@ -136,27 +192,110 @@ projectsRouter.post(
 projectsRouter.get(
   '/api/projects/:projectId',
   asyncHandler(async (req, res) => {
-    const project = await resolveProject(req.params.projectId);
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const { rows } = await pool.query(
+      `SELECT
+         p.id,
+         p.slug,
+         p.name,
+         p.mode,
+         p.fet_version,
+         p.comments,
+         p.source,
+         p.created_at,
+         p.updated_at,
 
-    const snap = await loadProjectSnapshot(project.id);
-    if (!snap) return res.status(404).json({ error: 'Project not found' });
+         (SELECT COUNT(*)::int
+          FROM project_days d
+          WHERE d.project_id = p.id) AS days_count,
+
+         (SELECT COUNT(*)::int
+          FROM project_hours h
+          WHERE h.project_id = p.id) AS hours_count,
+
+         (SELECT COUNT(*)::int
+          FROM buildings b
+          WHERE b.project_id = p.id) AS buildings_count,
+
+         (SELECT COUNT(*)::int
+          FROM rooms r
+          WHERE r.project_id = p.id) AS rooms_count,
+
+         (SELECT COUNT(*)::int
+          FROM rooms r
+          WHERE r.project_id = p.id
+            AND r.is_virtual = TRUE) AS virtual_rooms_count,
+
+         (SELECT COUNT(*)::int
+          FROM subjects s
+          WHERE s.project_id = p.id) AS subjects_count,
+
+         (SELECT COUNT(*)::int
+          FROM activity_tags t
+          WHERE t.project_id = p.id) AS activity_tags_count,
+
+         (SELECT COUNT(*)::int
+          FROM teachers tc
+          WHERE tc.project_id = p.id) AS teachers_count,
+
+         (SELECT COUNT(*)::int
+          FROM student_sets ss
+          WHERE ss.project_id = p.id) AS student_sets_count,
+
+         (SELECT COUNT(*)::int
+          FROM activities a
+          WHERE a.project_id = p.id) AS activities_count,
+
+         (SELECT COUNT(*)::int
+          FROM constraints c
+          WHERE c.project_id = p.id
+            AND c.category = 'TIME') AS time_constraints_count,
+
+         (SELECT COUNT(*)::int
+          FROM constraints c
+          WHERE c.project_id = p.id
+            AND c.category = 'SPACE') AS space_constraints_count
+
+       FROM projects p
+       WHERE
+         p.id = CASE
+           WHEN $1 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+           THEN $1::uuid
+           ELSE NULL
+         END
+         OR p.slug = $1
+       LIMIT 1`,
+      [req.params.projectId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+
+    const row = rows[0];
 
     return res.json({
-      ...snap.project,
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      mode: row.mode,
+      fetVersion: row.fet_version,
+      comments: row.comments,
+      source: row.source,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
       counts: {
-        days: snap.days.length,
-        hours: snap.hours.length,
-        buildings: snap.buildings.length,
-        rooms: snap.rooms.length,
-        virtualRooms: snap.rooms.filter((r) => r.virtual).length,
-        subjects: snap.subjects.length,
-        activityTags: snap.activityTags.length,
-        teachers: snap.teachers.length,
-        studentSets: snap.studentSets.length,
-        activities: snap.activities.length,
-        timeConstraints: snap.constraints.filter((c) => c.category === 'TIME').length,
-        spaceConstraints: snap.constraints.filter((c) => c.category === 'SPACE').length,
+        days: row.days_count,
+        hours: row.hours_count,
+        buildings: row.buildings_count,
+        rooms: row.rooms_count,
+        virtualRooms: row.virtual_rooms_count,
+        subjects: row.subjects_count,
+        activityTags: row.activity_tags_count,
+        teachers: row.teachers_count,
+        studentSets: row.student_sets_count,
+        activities: row.activities_count,
+        timeConstraints: row.time_constraints_count,
+        spaceConstraints: row.space_constraints_count,
       },
     });
   })
@@ -185,14 +324,7 @@ projectsRouter.patch(
       [parsed.data.name ?? null, parsed.data.mode ?? null, parsed.data.comments ?? null, project.id]
     );
 
-    return res.json({
-      id: rows[0].id,
-      slug: rows[0].slug,
-      name: rows[0].name,
-      mode: rows[0].mode,
-      comments: rows[0].comments,
-      updatedAt: rows[0].updated_at,
-    });
+    return res.json(mapProjectRow(rows[0]));
   })
 );
 
