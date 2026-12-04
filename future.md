@@ -46,17 +46,15 @@ These findings were identified directly in the current codebase and should be ad
 - **Current State:** `parseActivitiesXml()` only reads `<Room>` from `*_activities.xml`. When FET 7.x schedules an activity into a **Virtual Room** (`is_virtual = true`), FET outputs both `<Room>` (the virtual room name) and one or more `<Real_Room>` elements listing the actual physical rooms reserved. Those `<Real_Room>` entries are currently discarded.
 - **Improvement:** Parse `<Real_Room>` arrays in `fetParser.ts`, expose `realRooms: string[]` on `ScheduledSlot`, persist `real_rooms JSONB` in `timetable_allocations`, and index real rooms properly in `views.byRoom` so room-occupancy views never miss rooms reserved via virtual rooms!
 
-### 1.7 `GET /api/projects/:projectId` Loads Entire Snapshot Into Memory Just for Counts (`src/routes/projects.ts`)
-- **Current State:** `GET /api/projects/:projectId` calls `loadProjectSnapshot(project.id)` — executing 11 full-table `SELECT *` queries and materializing every activity and constraint in Node heap — only to return `.length` counts.
-- **Improvement:** Replace with lightweight SQL `COUNT(*)` subqueries (matching `listProjects()`) so project detail calls stay O(1) in memory and sub-20ms even on 10,000-activity universities.
+### 1.7 `GET /api/projects/:projectId` Loads Entire Snapshot Into Memory Just for Counts (`src/routes/projects.ts`) — **Completed in PR #46 (`FET-109`)**
+- **Implemented State:** Replaced `loadProjectSnapshot(project.id)` with a single correlated SQL `COUNT(*)` subquery in `GET /api/projects/:projectId`.
+- **Remaining:** Verify the `< 25 ms` target on the 589-activity German Virtual Rooms dataset against a live PostgreSQL instance (acceptance tests currently assert the SQL shape via mocked queries).
 
-### 1.8 Missing Pagination, Search & JSONB `GIN` Indexes (`db/schema.sql`, `src/routes/entities.ts`, `src/server.ts`)
-- **Current State:**
-  - List endpoints (`activities`, `constraints`, `rooms`, `teachers`, `allocations`, `projects`) return unbounded result sets.
-  - `@>` JSONB containment filters (`teachers @> ...`, `students @> ...`, `activity_tags @> ...`) perform sequential scans because no `GIN` indexes exist.
-- **Improvement:**
-  - Add `?limit=&offset=&search=` (or cursor pagination) with `total` count metadata across all list routes.
-  - Add `GIN` indexes on `activities(teachers)`, `activities(students)`, `activities(activity_tags)`, and `timetable_allocations(teachers)`, `timetable_allocations(students)`.
+### 1.8 Missing Pagination, Search & JSONB `GIN` Indexes (`db/schema.sql`, `src/routes/entities.ts`, `src/server.ts`) — **Partially Completed in PR #46 (`FET-109`)**
+- **Completed in PR #46 (`FET-109`):**
+  - Added optional `?limit=1..200&offset=&search=` pagination and `pagination: { limit, offset, total }` metadata across `GET /api/projects` and all 9 entity collections (`days`, `hours`, `buildings`, `rooms`, `subjects`, `activity-tags`, `teachers`, `students` preserving full `tree`, `activities`).
+  - Added 8 idempotent `USING GIN (... jsonb_path_ops)` indexes in both `db/schema.sql` and `src/config/db.ts` covering `activities` (`teachers`, `students`, `activity_tags`), `teachers` (`qualified_subjects`), `rooms` (`sets_of_real_rooms`), and `timetable_allocations` (`teachers`, `students`, `activity_tags`).
+- **Remaining:** Add `?limit=&offset=&search=` pagination to `GET /api/projects/:projectId/constraints` and `GET /api/jobs/:jobId/allocations`.
 
 ### 1.9 Incomplete CSV Import Parity & Subactivity `total_duration` Sync (`src/services/projectService.ts`, `src/routes/entities.ts`)
 - **Current State:**
@@ -66,11 +64,8 @@ These findings were identified directly in the current codebase and should be ad
   - Support full 3-level student CSV import (`Year, Group, Subgroup, Number_of_Students`), `buildings` CSV, `activities` CSV (including split durations), and `building_id` linking on `rooms` CSV import.
   - Automatically recalculate `total_duration` for all activities in the same `activity_group_id` whenever a subactivity's duration changes or a subactivity is deleted.
 
-### 1.10 API Response Shape Normalization (`src/routes/projects.ts`, `src/routes/entities.ts`)
-- **Current State:**
-  - `POST /api/projects` returns `{ id, ... }` for empty creation vs. `{ projectId, ... }` for JSON ingestion.
-  - `GET` routes return camelCase objects (`buildingName`, `targetNumberOfHours`), whereas most `POST`/`PATCH` routes return raw snake_case Postgres rows (`building_name`, `target_number_of_hours`).
-- **Improvement:** Standardize every `GET`, `POST`, and `PATCH` endpoint to return consistent camelCase DTOs using the shared row mappers in `projectService.ts` (and return both `id` and `projectId` or standardize on `id` in v3 / OpenAPI).
+### 1.10 API Response Shape Normalization (`src/routes/projects.ts`, `src/routes/entities.ts`) — **Completed in PR #46 (`FET-109`)**
+- **Implemented State:** Standardized project and entity `GET`, `POST`, and `PATCH` endpoints through `mapProjectRow` and shared entity row mappers in `src/services/projectService.ts`, returning camelCase DTOs with `id` (and `projectId` on entities) without exposing raw snake_case columns.
 
 ### 1.11 Database SSL Configuration, Schema Migrations & Repo Hygiene (`src/config/db.ts`, `.gitignore`)
 - **Current State:**
@@ -107,9 +102,9 @@ These findings were identified directly in the current codebase and should be ad
   - Ship a multi-stage `Dockerfile` that pins `FET_VERSION`, verifies the archive's **SHA-256 checksum**, mirrors the binary artifact in GitHub Releases or object storage (R2/S3) as a primary source, and supports ARM64 Linux by compiling `fet-cl` from source in the builder stage if needed.
 
 ### 2.5 Automated Testing, CI Quality Gate & Observability
-- **Gap:** The repository has no automated unit/integration test suite (`vitest`/`jest` + `supertest`) and no GitHub Actions CI workflow validating TypeScript compilation, tests, OpenAPI schema sync, or `npm audit` on PRs.
+- **Current State:** `tests/fet-api-acceptance.test.js` (`npm test`) now provides 10 Node test runner acceptance checks with mocked PostgreSQL covering FET-109 DTOs, pagination, GIN index declarations, and `install-fet.js`. However, there is still no live-DB integration/E2E suite, no GitHub Actions CI test workflow on PRs, and no structured observability.
 - **Improvement:**
-  - Add `vitest` + `supertest` covering XML serializer/importer round-trips, parser (`<Real_Room>`, soft conflicts), CSV import/export, statistics roll-ups, and full CRUD + `fet-cl` E2E solves in CI.
+  - Expand test coverage (`vitest`/`node --test` + `supertest`) for XML serializer/importer round-trips, parser (`<Real_Room>`, soft conflicts), CSV import/export, statistics roll-ups, and full CRUD + `fet-cl` E2E solves in CI.
   - Replace `console.log`/`console.error` with structured JSON logging (`pino`) including `requestId`, `jobId`, `projectId`, and solve duration metrics, plus Prometheus/OpenTelemetry metrics (`fet_solve_duration_seconds`, `fet_queue_depth`, `fet_soft_conflict_weight`).
 
 ---
@@ -196,7 +191,7 @@ Desktop FET's C++ recursive swapping heuristic is extraordinarily fast at findin
 2. Add virtual room `<Real_Room>` parsing (`fetParser.ts` + `timetable_allocations.real_rooms`) and optional `autoAssignAnyRoomIfUnconstrained` in `compileProjectToFetXml()`.
 3. Implement cascading entity rename propagation on `PATCH` + pre-solve referential integrity check.
 4. Add JWT/API-key authentication, organization multi-tenancy, `helmet`, and Redis-backed rate limiting.
-5. Normalize camelCase responses across `POST`/`PATCH`, replace `loadProjectSnapshot()` in `GET /api/projects/:projectId` with SQL `COUNT(*)`, and add JSONB `GIN` indexes + pagination.
+5. **[Completed in PR #46 / `FET-109`]** Normalize camelCase responses across `POST`/`PATCH`, replace `loadProjectSnapshot()` in `GET /api/projects/:projectId` with SQL `COUNT(*)`, and add JSONB `GIN` indexes + pagination on projects & 9 entity collections *(pagination for `/constraints` & `/allocations` + live 25ms benchmark remain)*.
 
 ### Sprint 2 — Architecture, CI/CD & DevOps Hardening (P1)
 1. Split API (`src/api.ts`) and Worker (`src/workerProcess.ts`) into separate processes with multi-core worker concurrency.
