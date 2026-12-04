@@ -1,5 +1,6 @@
 'use strict';
 
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -39,12 +40,45 @@ function validateArchiveListing(listing) {
   }
 }
 
-function listArchive(archivePath) {
-  const result = spawnSync('tar', ['-tJf', archivePath], {
+function resolveTarExecutable() {
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')]
+      : ['/usr/bin/tar', '/bin/tar'];
+
+  for (const candidate of candidates) {
+    if (fsSync.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error(`Unable to locate system tar executable in: ${candidates.join(', ')}`);
+}
+
+function getSafeSystemPath() {
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    return path.join(systemRoot, 'System32');
+  }
+  return '/usr/bin:/bin';
+}
+
+function runTar(args, maxBuffer) {
+  const tarExecutable = resolveTarExecutable();
+  return spawnSync(tarExecutable, args, {
     encoding: 'utf8',
+    shell: false,
     windowsHide: true,
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer,
+    env: {
+      ...process.env,
+      PATH: getSafeSystemPath(),
+    },
   });
+}
+
+function listArchive(archivePath) {
+  const result = runTar(['-tJf', archivePath], 64 * 1024 * 1024);
   if (result.error) {
     throw new Error(`Unable to inspect FET archive with tar: ${result.error.message}`);
   }
@@ -204,7 +238,7 @@ async function isInstalled(binaryPath) {
     const stat = await fs.stat(binaryPath);
     if (!stat.isFile() || stat.size === 0) return false;
     if (process.platform !== 'win32') {
-      await fs.access(binaryPath, require('node:fs').constants.X_OK);
+      await fs.access(binaryPath, fsSync.constants.X_OK);
     }
     return true;
   } catch {
@@ -254,10 +288,9 @@ async function installFet() {
     }
 
     await fs.mkdir(engineDir, { recursive: true });
-    const extraction = spawnSync(
-      'tar',
+    const extraction = runTar(
       ['-xJf', archivePath, '--strip-components=1', '-C', engineDir],
-      { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 }
+      16 * 1024 * 1024
     );
     if (extraction.error) {
       throw new Error(`Unable to extract FET archive with tar: ${extraction.error.message}`);
@@ -267,7 +300,7 @@ async function installFet() {
     }
 
     if (process.platform !== 'win32') {
-      await fs.chmod(binaryPath, 0o755);
+      await fs.chmod(binaryPath, 0o700);
     }
     if (!(await isInstalled(binaryPath))) {
       throw new Error(`FET binary was not installed at ${binaryPath}`);
