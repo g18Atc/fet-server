@@ -171,6 +171,7 @@ export async function initDb() {
       day_name VARCHAR(120) NOT NULL,
       hour_name VARCHAR(120) NOT NULL,
       room_name VARCHAR(255),
+      real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb,
       building_name VARCHAR(255),
       subject_name VARCHAR(255) NOT NULL DEFAULT '',
       teachers JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -181,6 +182,9 @@ export async function initDb() {
       is_space_locked BOOLEAN NOT NULL DEFAULT FALSE,
       UNIQUE (job_id, fet_activity_id)
     );
+
+    ALTER TABLE timetable_allocations
+      ADD COLUMN IF NOT EXISTS real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb;
 
     CREATE INDEX IF NOT EXISTS idx_project_days_proj ON project_days (project_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_project_hours_proj ON project_hours (project_id, sort_order);
