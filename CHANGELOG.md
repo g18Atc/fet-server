@@ -2,6 +2,24 @@
 
 All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Collection Pagination & Search (`FET-109`):** Added optional `?limit=1..200&offset=&search=` query parameters with `pagination: { limit, offset, total }` response metadata across `GET /api/projects` and all 9 entity collections (`days`, `hours`, `buildings`, `rooms`, `subjects`, `activity-tags`, `teachers`, `students` preserving full `tree`, `activities`), while keeping unpaginated full-list behavior when no pagination parameter is passed.
+- **PostgreSQL JSONB `GIN` Indexes (`db/schema.sql`, `src/config/db.ts`):** Added 8 idempotent `USING GIN (... jsonb_path_ops)` indexes on `activities` (`teachers`, `students`, `activity_tags`), `teachers` (`qualified_subjects`), `rooms` (`sets_of_real_rooms`), and `timetable_allocations` (`teachers`, `students`, `activity_tags`).
+- **Cross-Platform Node.js FET Installer (`scripts/install-fet.js`, `scripts/install-fet.sh`):** Replaced shell-only archive installation logic with a cross-platform Node.js installer (`scripts/install-fet.sh` now delegates to `scripts/install-fet.js`).
+- **Acceptance Test Suite (`tests/fet-api-acceptance.test.js`, `package.json`):** Added `npm test` (`tsc && node --test`) covering camelCase DTO mapping, pagination/search, student tree preservation, single-query project counts, GIN index parity, and archive installer safety.
+- **Specifications, Roadmap & Tooling (`docs/fet-109-srs.md`, `docs/fet-109-sdd.md`, `future.md`, `.infisical.json`, `package-lock.json`):** Added FET-109 SRS/SDD specs, prioritized improvement roadmap, Infisical workspace config, and deterministic npm lockfile.
+- **SonarCloud Slack Alerts (`.github/workflows/slack-sonarcloud-alerts.yml`):** Added automated Slack alerts on failed `SonarCloud Code Analysis` check runs using the `SONAQUBE_SLACK` secret.
+
+### Changed
+- **Normalized CamelCase DTO Responses (`src/services/projectService.ts`, `src/routes/projects.ts`, `src/routes/entities.ts`):** Standardized project and entity `GET`/`POST`/`PATCH` responses through `mapProjectRow` and shared entity mappers (`id` + `projectId`, no snake_case database columns exposed).
+- **Single-Query Project Detail (`GET /api/projects/:projectId`):** Replaced full `loadProjectSnapshot()` materialization with a single correlated SQL `COUNT(*)` query.
+
+### Security
+- **Allowlisted CORS (`src/server.ts`):** Restricted CORS origins to validated `http:`/`https:` entries configured via `CORS_ORIGINS` (with local dev defaults).
+- **Hardened FET Installer (`scripts/install-fet.js`):** Resolved `tar` exclusively from fixed system directories with a restricted `PATH` and set installed binary permissions to owner-only `0o700`.
+
 ## [2.0.0] - 2026-12-02
 
 ### Added

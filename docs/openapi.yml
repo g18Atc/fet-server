@@ -94,14 +94,18 @@ paths:
     get:
       tags: [Projects]
       operationId: listProjects
-      summary: List All Projects in Neon DB
+      summary: List Projects with Optional Pagination and Search
+      parameters:
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
-          description: Persisted timetable projects with entity and constraint counts
+          description: Persisted projects with counts and optional pagination metadata
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectListResponse"
     post:
       tags: [Projects]
       operationId: createProject
@@ -123,7 +127,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                oneOf:
+                  - $ref: "#/components/schemas/ProjectDTO"
+                  - $ref: "#/components/schemas/ProjectImportResponse"
         "400":
           description: Validation failed
           content:
@@ -173,7 +179,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectImportResponse"
         "400":
           description: Invalid .fet XML
           content:
@@ -194,7 +200,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectDetailDTO"
         "404":
           description: Project not found
           content:
@@ -227,7 +233,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectDTO"
         "404":
           description: Project not found
           content:
@@ -282,7 +288,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectSnapshotDTO"
 
   /api/projects/{projectId}/export/csv/{entity}:
     get:
@@ -340,7 +346,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/CsvImportResponse"
 
   /api/projects/{projectId}/statistics:
     get:
@@ -355,7 +361,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectStatisticsDTO"
 
   /api/projects/{projectId}/generate:
     post:
@@ -392,7 +398,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/GenerateProjectResponse"
         "503":
           description: Redis queue unavailable
           content:
@@ -413,7 +419,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ProjectJobsResponse"
 
   /api/projects/{projectId}/timetable/latest:
     get:
@@ -428,7 +434,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/LatestTimetableResponse"
         "404":
           description: No completed timetable found
           content:
@@ -443,13 +449,16 @@ paths:
       summary: List Ordered Days
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Ordered days
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/OrderedListResponse"
     put:
       tags: [FET Data CRUD]
       operationId: replaceProjectDays
@@ -477,7 +486,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/OrderedListResponse"
 
   /api/projects/{projectId}/hours:
     get:
@@ -486,13 +495,16 @@ paths:
       summary: List Ordered Hours
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Ordered hours
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/OrderedListResponse"
     put:
       tags: [FET Data CRUD]
       operationId: replaceProjectHours
@@ -516,7 +528,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/OrderedListResponse"
 
   /api/projects/{projectId}/buildings:
     get:
@@ -525,13 +537,16 @@ paths:
       summary: List Buildings
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Buildings list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createBuilding
@@ -554,7 +569,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeEntityDTO"
 
   /api/projects/{projectId}/buildings/{buildingId}:
     patch:
@@ -582,7 +597,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeEntityDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteBuilding
@@ -618,13 +633,16 @@ paths:
           in: query
           schema:
             type: boolean
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Rooms list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/RoomListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createRoom
@@ -648,7 +666,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/RoomDTO"
 
   /api/projects/{projectId}/rooms/{roomId}:
     patch:
@@ -676,7 +694,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/RoomDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteRoom
@@ -704,13 +722,16 @@ paths:
       summary: List Subjects
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Subjects list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createSubject
@@ -733,7 +754,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeEntityDTO"
 
   /api/projects/{projectId}/subjects/{subjectId}:
     patch:
@@ -761,7 +782,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/NamedCodeEntityDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteSubject
@@ -789,13 +810,16 @@ paths:
       summary: List Activity Tags
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Activity tags list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ActivityTagListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createActivityTag
@@ -817,7 +841,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ActivityTagDTO"
 
   /api/projects/{projectId}/activity-tags/{tagId}:
     patch:
@@ -845,7 +869,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ActivityTagDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteActivityTag
@@ -873,13 +897,16 @@ paths:
       summary: List Teachers
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Teachers list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/TeacherListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createTeacher
@@ -903,7 +930,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/TeacherDTO"
 
   /api/projects/{projectId}/teachers/{teacherId}:
     patch:
@@ -931,7 +958,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/TeacherDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteTeacher
@@ -959,13 +986,16 @@ paths:
       summary: List Student Sets (Flat + 3-Level Year/Group/Subgroup Tree)
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Flat studentSets and nested tree
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/StudentSetListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createStudentSet
@@ -988,7 +1018,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/StudentSetDTO"
 
   /api/projects/{projectId}/students/{studentSetId}:
     patch:
@@ -1016,7 +1046,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/StudentSetDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteStudentSet
@@ -1068,13 +1098,16 @@ paths:
           in: query
           schema:
             type: integer
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Activities list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ActivityListResponse"
     post:
       tags: [FET Data CRUD]
       operationId: createActivity
@@ -1101,7 +1134,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/CreateActivityResponse"
 
   /api/projects/{projectId}/activities/{activityId}:
     patch:
@@ -1129,7 +1162,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ActivityDTO"
     delete:
       tags: [FET Data CRUD]
       operationId: deleteActivity
@@ -1177,7 +1210,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ConstraintListResponse"
     post:
       tags: [Constraints]
       operationId: createConstraint
@@ -1205,7 +1238,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ConstraintDTO"
 
   /api/projects/{projectId}/constraints/{constraintId}:
     patch:
@@ -1232,7 +1265,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/ConstraintDTO"
     delete:
       tags: [Constraints]
       operationId: deleteConstraint
@@ -1568,6 +1601,30 @@ components:
       schema:
         type: string
       example: full-university-ingestion
+    LimitParam:
+      name: limit
+      in: query
+      description: Maximum number of results when pagination is enabled
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    OffsetParam:
+      name: offset
+      in: query
+      description: Number of filtered results to skip
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    SearchParam:
+      name: search
+      in: query
+      description: Case-insensitive substring search (maximum 200 characters)
+      schema:
+        type: string
+        maxLength: 200
     JobIdParam:
       name: jobId
       in: path
@@ -1581,6 +1638,509 @@ components:
     GenericObject:
       type: object
       additionalProperties: true
+
+    PaginationMetadata:
+      type: object
+      required: [limit, offset, total]
+      properties:
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+        search:
+          type: string
+
+    ProjectDTO:
+      type: object
+      required: [id, slug, name, mode, fetVersion, comments, source, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        mode:
+          type: string
+        fetVersion:
+          type: string
+        comments:
+          type: string
+        source:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ProjectCounts:
+      type: object
+      required: [days, hours, buildings, rooms, subjects, activityTags, teachers, studentSets, activities, timeConstraints, spaceConstraints]
+      properties:
+        days: { type: integer }
+        hours: { type: integer }
+        buildings: { type: integer }
+        rooms: { type: integer }
+        virtualRooms: { type: integer }
+        subjects: { type: integer }
+        activityTags: { type: integer }
+        teachers: { type: integer }
+        studentSets: { type: integer }
+        activities: { type: integer }
+        timeConstraints: { type: integer }
+        spaceConstraints: { type: integer }
+        jobs: { type: integer }
+
+    ProjectSummaryDTO:
+      allOf:
+        - $ref: "#/components/schemas/ProjectDTO"
+        - type: object
+          required: [counts]
+          properties:
+            counts:
+              $ref: "#/components/schemas/ProjectCounts"
+
+    ProjectDetailDTO:
+      allOf:
+        - $ref: "#/components/schemas/ProjectDTO"
+        - type: object
+          required: [counts]
+          properties:
+            counts:
+              $ref: "#/components/schemas/ProjectCounts"
+
+    ProjectListResponse:
+      type: object
+      required: [count, projects]
+      properties:
+        count:
+          type: integer
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectSummaryDTO"
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+
+    ProjectImportResponse:
+      allOf:
+        - $ref: "#/components/schemas/ProjectDTO"
+        - type: object
+          required: [stats, constraintSummary]
+          properties:
+            stats:
+              $ref: "#/components/schemas/GenericObject"
+            constraintSummary:
+              $ref: "#/components/schemas/GenericObject"
+
+    EntityDTO:
+      type: object
+      required: [id, projectId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+
+    NamedCodeEntityDTO:
+      allOf:
+        - $ref: "#/components/schemas/EntityDTO"
+        - type: object
+          required: [name, longName, code, comments]
+          properties:
+            name: { type: string }
+            longName: { type: string }
+            code: { type: string }
+            comments: { type: string }
+
+    RoomDTO:
+      allOf:
+        - $ref: "#/components/schemas/NamedCodeEntityDTO"
+        - type: object
+          required: [buildingId, buildingName, capacity, virtual, setsOfRealRooms]
+          properties:
+            buildingId:
+              type: string
+              format: uuid
+              nullable: true
+            buildingName: { type: string }
+            capacity: { type: integer }
+            virtual: { type: boolean }
+            setsOfRealRooms:
+              type: array
+              items:
+                type: array
+                items: { type: string }
+
+    ActivityTagDTO:
+      allOf:
+        - $ref: "#/components/schemas/EntityDTO"
+        - type: object
+          required: [name, longName, printable, comments]
+          properties:
+            name: { type: string }
+            longName: { type: string }
+            printable: { type: boolean }
+            comments: { type: string }
+
+    TeacherDTO:
+      allOf:
+        - $ref: "#/components/schemas/NamedCodeEntityDTO"
+        - type: object
+          required: [targetNumberOfHours, qualifiedSubjects]
+          properties:
+            targetNumberOfHours: { type: integer }
+            qualifiedSubjects:
+              type: array
+              items: { type: string }
+
+    StudentSetDTO:
+      allOf:
+        - $ref: "#/components/schemas/EntityDTO"
+        - type: object
+          required: [level, name, longName, numberOfStudents, comments]
+          properties:
+            parentId:
+              type: string
+              format: uuid
+              nullable: true
+            level:
+              type: string
+              enum: [YEAR, GROUP, SUBGROUP]
+            name: { type: string }
+            longName: { type: string }
+            numberOfStudents: { type: integer }
+            comments: { type: string }
+
+    StudentTreeNode:
+      allOf:
+        - $ref: "#/components/schemas/StudentSetDTO"
+        - type: object
+          required: [groups, subgroups]
+          properties:
+            groups:
+              type: array
+              items:
+                $ref: "#/components/schemas/StudentTreeNode"
+            subgroups:
+              type: array
+              items:
+                $ref: "#/components/schemas/StudentTreeNode"
+
+    ActivityDTO:
+      allOf:
+        - $ref: "#/components/schemas/EntityDTO"
+        - type: object
+          required: [fetActivityId, activityGroupId, subject, teachers, students, activityTags, duration, totalDuration, active, comments]
+          properties:
+            fetActivityId: { type: integer }
+            activityGroupId: { type: integer }
+            subject: { type: string }
+            teachers:
+              type: array
+              items: { type: string }
+            students:
+              type: array
+              items: { type: string }
+            activityTags:
+              type: array
+              items: { type: string }
+            duration: { type: integer }
+            totalDuration: { type: integer }
+            numberOfStudents:
+              type: integer
+              nullable: true
+            active: { type: boolean }
+            comments: { type: string }
+
+    ConstraintDTO:
+      allOf:
+        - $ref: "#/components/schemas/EntityDTO"
+        - type: object
+          required: [category, constraintType, weightPercentage, active, payload, comments]
+          properties:
+            category:
+              type: string
+              enum: [TIME, SPACE]
+            constraintType: { type: string }
+            weightPercentage: { type: number }
+            active: { type: boolean }
+            payload:
+              type: object
+              additionalProperties: true
+            comments: { type: string }
+            createdAt:
+              type: string
+              format: date-time
+
+    ConstraintListResponse:
+      type: object
+      required: [projectId, count, constraints]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        constraints:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConstraintDTO"
+
+    OrderedListItemDTO:
+      type: object
+      required: [id, projectId, sortOrder, name, longName]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        sortOrder: { type: integer }
+        name: { type: string }
+        longName: { type: string }
+
+    OrderedListResponse:
+      type: object
+      required: [projectId, count]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderedListItemDTO"
+        hours:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderedListItemDTO"
+
+    NamedCodeListResponse:
+      type: object
+      required: [projectId, count]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        buildings:
+          type: array
+          items:
+            $ref: "#/components/schemas/NamedCodeEntityDTO"
+        subjects:
+          type: array
+          items:
+            $ref: "#/components/schemas/NamedCodeEntityDTO"
+
+    RoomListResponse:
+      type: object
+      required: [projectId, count, rooms]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        rooms:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoomDTO"
+
+    ActivityTagListResponse:
+      type: object
+      required: [projectId, count, activityTags]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        activityTags:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityTagDTO"
+
+    TeacherListResponse:
+      type: object
+      required: [projectId, count, teachers]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        teachers:
+          type: array
+          items:
+            $ref: "#/components/schemas/TeacherDTO"
+
+    StudentSetListResponse:
+      type: object
+      required: [projectId, count, studentSets, tree]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        studentSets:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentSetDTO"
+        tree:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentTreeNode"
+
+    ActivityListResponse:
+      type: object
+      required: [projectId, count, activities]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        pagination:
+          $ref: "#/components/schemas/PaginationMetadata"
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityDTO"
+
+    CreateActivityResponse:
+      type: object
+      required: [projectId, count, activityGroupId, activities]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        activityGroupId: { type: integer }
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityDTO"
+
+    ProjectSnapshotDTO:
+      type: object
+      required: [project, days, hours, buildings, rooms, subjects, activityTags, teachers, studentSets, studentTree, activities, constraints]
+      properties:
+        project:
+          $ref: "#/components/schemas/ProjectDTO"
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/OrderedListItemDTO" }
+        hours:
+          type: array
+          items: { $ref: "#/components/schemas/OrderedListItemDTO" }
+        buildings:
+          type: array
+          items: { $ref: "#/components/schemas/NamedCodeEntityDTO" }
+        rooms:
+          type: array
+          items: { $ref: "#/components/schemas/RoomDTO" }
+        subjects:
+          type: array
+          items: { $ref: "#/components/schemas/NamedCodeEntityDTO" }
+        activityTags:
+          type: array
+          items: { $ref: "#/components/schemas/ActivityTagDTO" }
+        teachers:
+          type: array
+          items: { $ref: "#/components/schemas/TeacherDTO" }
+        studentSets:
+          type: array
+          items: { $ref: "#/components/schemas/StudentSetDTO" }
+        studentTree:
+          type: array
+          items: { $ref: "#/components/schemas/StudentTreeNode" }
+        activities:
+          type: array
+          items: { $ref: "#/components/schemas/ActivityDTO" }
+        constraints:
+          type: array
+          items: { $ref: "#/components/schemas/ConstraintDTO" }
+
+    CsvImportResponse:
+      type: object
+      required: [projectId, entity, rowsProcessed]
+      properties:
+        projectId: { type: string, format: uuid }
+        entity: { type: string }
+        rowsProcessed: { type: integer }
+
+    GenerateProjectResponse:
+      type: object
+      required: [projectId, slug, status, jobId, jobIds, variants, timeLimitSeconds]
+      properties:
+        projectId: { type: string, format: uuid }
+        slug: { type: string }
+        status: { type: string, enum: [PENDING] }
+        jobId: { type: string, format: uuid }
+        jobIds:
+          type: array
+          items: { type: string, format: uuid }
+        variants: { type: integer }
+        timeLimitSeconds: { type: integer }
+
+    ProjectJobDTO:
+      type: object
+      required: [jobId, status, timeLimitSeconds, isLocked, createdAt, updatedAt]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { type: string }
+        error: { type: string, nullable: true }
+        timeLimitSeconds: { type: integer, nullable: true }
+        softConflictWeight: { type: number, nullable: true }
+        isLocked: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectJobsResponse:
+      type: object
+      required: [projectId, count, jobs]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        jobs:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectJobDTO" }
+
+    LatestTimetableResponse:
+      type: object
+      required: [projectId, slug, jobId, status, isLocked, result, createdAt, updatedAt]
+      properties:
+        projectId: { type: string, format: uuid }
+        slug: { type: string }
+        jobId: { type: string, format: uuid }
+        status: { type: string }
+        isLocked: { type: boolean }
+        softConflictWeight: { type: number, nullable: true }
+        result:
+          $ref: "#/components/schemas/GenericObject"
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectStatisticsDTO:
+      type: object
+      required: [projectId, slug, name, weeklySlotCapacity, totals, teachers, students, subjects, qualificationAudit, feasibilityWarnings]
+      properties:
+        projectId: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        weeklySlotCapacity: { type: integer }
+        totals:
+          $ref: "#/components/schemas/GenericObject"
+        teachers:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        students:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        subjects:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        qualificationAudit:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        feasibilityWarnings:
+          type: array
+          items: { type: string }
 
     HealthLivenessResponse:
       type: object

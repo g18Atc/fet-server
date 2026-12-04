@@ -9,6 +9,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 ## Key Capabilities
 
 - **Full FET Desktop UI Parity via REST:** Multi-project workspaces (`projects`), ordered `days` & `hours`, `buildings`, real & virtual `rooms`, `subjects`, `activity-tags`, `teachers` (with `qualifiedSubjects` & `targetNumberOfHours`), 3-level student hierarchy (`YEAR -> GROUP -> SUBGROUP`), single & split `activities`, and lossless CRUD for **all 150+ FET time & space constraints**.
+- **Normalized DTOs, Pagination & Indexed Queries (FET-109):** Consistent camelCase DTOs (`id` + `projectId`) across `GET`/`POST`/`PATCH`, optional `?limit=1..200&offset=&search=` pagination (preserving full unpaginated lists by default and returning complete student `tree`), single-query SQL `COUNT(*)` on `GET /api/projects/:projectId`, and 8 PostgreSQL `GIN (jsonb_path_ops)` indexes.
 - **Bidirectional `.fet` XML & CSV Interop:** Import existing `.fet` desktop files directly into Neon DB (`POST /api/projects/import-fet`), import/export CSV (`File → Import/Export CSV`), and compile Neon DB state back into downloadable FET 7.14.0 `.fet` XML.
 - **Pre-Solve FET Statistics & Audits:** Teacher workload vs. target hours, subject/student load, teacher qualification audit, and feasibility warnings (`GET /api/projects/:projectId/statistics`).
 - **Async Engine, Multi-Variant Generation & Lock/Unlock:** Enqueues single or multiple timetable variants (`variants: 1..3`) on BullMQ (`concurrency: 1` for Render Free 512MB RAM), persists normalized solved placements into `timetable_allocations`, serves FET perspective views (`teachers`, `students`, `rooms`, `days`, `conflicts`), and supports permanent time/space `lock` & `unlock`.
@@ -21,6 +22,8 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **Postman v2.1 Collection:** [postman/fet-timetabling-api.postman_collection.json](postman/fet-timetabling-api.postman_collection.json)
 - **PDF API Reference:** [docs/api-endpoints-documentation.pdf](docs/api-endpoints-documentation.pdf)
 - **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
+- **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)
+- **Future Improvements Roadmap:** [future.md](future.md)
 - **Database DDL:** [db/schema.sql](db/schema.sql)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
@@ -42,9 +45,12 @@ PORT=3000
 ```bash
 npm install
 npm run seed:db     # Initialize all 13 Neon DB tables & ingest 8 official + master FET datasets
-npm run build       # Download/cache fet-cl (Linux) + compile TypeScript
+npm run build       # Ensure FET solver assets + compile TypeScript
+npm test            # Compile TypeScript and run acceptance tests
 npm start           # Run Express API + BullMQ worker
 ```
+
+The FET installer uses Node.js on Windows and Linux. The official solver bundle is Linux-only, so Windows can build the API, but the FET worker must run on Linux.
 
 ---
 
@@ -66,8 +72,8 @@ npm start           # Run Express API + BullMQ worker
 ## Endpoint Groups Summary
 
 - **Health & Catalog:** `GET /`, `GET /health`, `GET /health/ready`, `GET /api/fet/catalog`
-- **Projects & Files:** `GET/POST /api/projects`, `POST /api/projects/import-fet`, `GET/PATCH/DELETE /api/projects/:projectId`, `/export/fet`, `/export/json`, `/export/csv/:entity`, `/import/csv/:entity`, `/statistics`, `/generate`, `/jobs`, `/timetable/latest`
-- **FET Data CRUD:** `/api/projects/:projectId/{days,hours,buildings,rooms,subjects,activity-tags,teachers,students,activities}`
+- **Projects & Files:** `GET/POST /api/projects` (optional `?limit=&offset=&search=`), `POST /api/projects/import-fet`, `GET/PATCH/DELETE /api/projects/:projectId`, `/export/fet`, `/export/json`, `/export/csv/:entity`, `/import/csv/:entity`, `/statistics`, `/generate`, `/jobs`, `/timetable/latest`
+- **FET Data CRUD:** `/api/projects/:projectId/{days,hours,buildings,rooms,subjects,activity-tags,teachers,students,activities}` (all `GET` collections support optional `?limit=&offset=&search=`)
 - **Constraints CRUD:** `GET/POST/PATCH/DELETE /api/projects/:projectId/constraints`
 - **Stateless Timetables & Examples:** `/api/timetables/{validate,generate,import-fet}`, `/api/debug/raw-xml`, `/api/examples`, `/api/examples/:exampleId`, `/api/examples/:exampleId/run`
 - **Jobs, Views, Allocations & Lock:** `GET /api/jobs`, `GET/DELETE /api/jobs/:jobId`, `GET /api/jobs/:jobId/views/:viewType`, `GET /api/jobs/:jobId/allocations`, `POST /api/jobs/:jobId/{lock,unlock}`
