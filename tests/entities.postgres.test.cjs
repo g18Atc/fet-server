@@ -133,6 +133,6 @@ test('entity HTTP mutations are atomic and project-scoped in PostgreSQL', {
   assert.deepEqual(await totals(), []);
   const single = await request(`activities/${standalone}`, 'PATCH', { duration: 9 });
   assert.equal(single.status, 200);
-  assert.equal((await single.json()).total_duration, 9);
+  assert.equal((await single.json()).totalDuration, 9);
   assert.equal((await query('SELECT total_duration FROM activities WHERE project_id = $1', [otherProject])).rows[0].total_duration, 8);
 });

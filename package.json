@@ -9,7 +9,6 @@
     "build": "npm run install:fet && tsc",
     "test": "tsc && node --test",
     "seed:db": "tsc && node dist/scripts/seedNeon.js",
-    "test": "tsc && node --test tests/*.test.cjs",
     "start": "node dist/server.js"
   },
   "dependencies": {

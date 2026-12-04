@@ -450,7 +450,7 @@ function registerEntityCrudRoutes<TCreate extends z.ZodRawShape>(
         return updated;
       });
       if (!row) return res.status(404).json({ error: `${cfg.label} not found` });
-      return res.json(row);
+      return res.json(cfg.formatRow(row, true));
     })
   );
 
@@ -826,7 +826,7 @@ entitiesRouter.post(
         [project.id]
       );
 
-      let nextFetId = (maxResult.rows[0].max_id as number) + 1;
+      let nextFetId = (maxRes.rows[0].max_id as number) + 1;
 
       const durations = body.splitDurations ?? [body.duration];
       const totalDuration = durations.reduce(
@@ -982,7 +982,7 @@ entitiesRouter.patch(
       return siblings.find((sibling) => sibling.id === activityId);
     });
     if (!row) return res.status(404).json({ error: 'Activity not found' });
-    return res.json(row);
+    return res.json(mapActivityRow(row, true));
   })
 );
 
