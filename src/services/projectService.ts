@@ -60,9 +60,46 @@ export async function resolveProject(idOrSlug: string) {
   );
   return rows[0] ?? null;
 }
+export function mapProjectRow(r: {
+  id: string;
+  slug: string;
+  name: string;
+  mode: string;
+  fet_version: string;
+  comments: string;
+  source: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}) {
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    mode: r.mode,
+    fetVersion: r.fet_version,
+    comments: r.comments,
+    source: r.source,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
 
-export async function listProjects() {
-  const { rows } = await pool.query(`
+export async function listProjects(options?: {
+  limit: number;
+  offset: number;
+  search?: string;
+}) {
+  const search = options?.search ? `%${options.search}%` : null;
+  const countResult = options
+    ? await pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM projects p
+         WHERE $1::text IS NULL OR p.name ILIKE $1 OR p.slug ILIKE $1`,
+        [search]
+      )
+    : null;
+  const { rows } = await pool.query(
+    `
     SELECT
       p.*,
       (SELECT COUNT(*)::int FROM project_days d WHERE d.project_id = p.id) AS days_count,
@@ -78,19 +115,22 @@ export async function listProjects() {
       (SELECT COUNT(*)::int FROM constraints c WHERE c.project_id = p.id AND c.category = 'SPACE') AS space_constraints_count,
       (SELECT COUNT(*)::int FROM timetable_jobs j WHERE j.project_id = p.id) AS jobs_count
     FROM projects p
+    ${options ? 'WHERE $1::text IS NULL OR p.name ILIKE $1 OR p.slug ILIKE $1' : ''}
     ORDER BY p.created_at DESC
-  `);
+    ${options ? 'LIMIT $2 OFFSET $3' : ''}
+  `,
+    options ? [search, options.limit, options.offset] : []
+  );
 
+  return {
+    projects: mapProjectListRows(rows),
+    total: Number(countResult?.rows[0]?.total ?? rows.length),
+  };
+}
+
+function mapProjectListRows(rows: any[]) {
   return rows.map((r) => ({
-    id: r.id,
-    slug: r.slug,
-    name: r.name,
-    mode: r.mode,
-    fetVersion: r.fet_version,
-    comments: r.comments,
-    source: r.source,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
+    ...mapProjectRow(r),
     counts: {
       days: r.days_count,
       hours: r.hours_count,
@@ -530,6 +570,7 @@ export async function loadProjectSnapshot(projectId: string) {
   for (const row of studentsRes.rows) {
     byId.set(row.id, {
       id: row.id,
+      projectId: row.project_id,
       parentId: row.parent_id,
       level: row.level,
       name: row.name,
@@ -565,31 +606,34 @@ export async function loadProjectSnapshot(projectId: string) {
     },
     days: daysRes.rows.map((d) => ({
       id: d.id,
+      projectId: d.project_id,
       sortOrder: d.sort_order,
       name: d.name,
       longName: d.long_name,
     })),
     hours: hoursRes.rows.map((h) => ({
       id: h.id,
+      projectId: h.project_id,
       sortOrder: h.sort_order,
       name: h.name,
       longName: h.long_name,
     })),
-    buildings: buildingsRes.rows.map(mapNamedCodeRow),
-    rooms: roomsRes.rows.map(mapRoomRow),
-    subjects: subjectsRes.rows.map(mapNamedCodeRow),
-    activityTags: tagsRes.rows.map(mapActivityTagRow),
-    teachers: teachersRes.rows.map(mapTeacherRow),
-    studentSets: studentsRes.rows.map(mapStudentRow),
+    buildings: buildingsRes.rows.map((row) => mapNamedCodeRow(row)),
+    rooms: roomsRes.rows.map((row) => mapRoomRow(row)),
+    subjects: subjectsRes.rows.map((row) => mapNamedCodeRow(row)),
+    activityTags: tagsRes.rows.map((row) => mapActivityTagRow(row)),
+    teachers: teachersRes.rows.map((row) => mapTeacherRow(row)),
+    studentSets: studentsRes.rows.map((row) => mapStudentRow(row)),
     studentTree: yearsTree,
-    activities: activitiesRes.rows.map(mapActivityRow),
+    activities: activitiesRes.rows.map((row) => mapActivityRow(row)),
     constraints: constraintsRes.rows.map((c) => mapConstraintRow(c, true)),
   };
 }
 
-export function mapNamedCodeRow(row: any) {
+export function mapNamedCodeRow(row: any, includeProjectId = true) {
   return {
     id: row.id,
+    ...(includeProjectId ? { projectId: row.project_id } : {}),
     name: row.name,
     longName: row.long_name,
     code: row.code,
@@ -597,9 +641,10 @@ export function mapNamedCodeRow(row: any) {
   };
 }
 
-export function mapRoomRow(r: any) {
+export function mapRoomRow(r: any, includeProjectId = true) {
   return {
     id: r.id,
+    ...(includeProjectId ? { projectId: r.project_id } : {}),
     buildingId: r.building_id,
     buildingName: r.building_name,
     name: r.name,
@@ -612,9 +657,10 @@ export function mapRoomRow(r: any) {
   };
 }
 
-export function mapActivityTagRow(t: any) {
+export function mapActivityTagRow(t: any, includeProjectId = true) {
   return {
     id: t.id,
+    ...(includeProjectId ? { projectId: t.project_id } : {}),
     name: t.name,
     longName: t.long_name,
     printable: t.printable,
@@ -622,9 +668,10 @@ export function mapActivityTagRow(t: any) {
   };
 }
 
-export function mapTeacherRow(t: any) {
+export function mapTeacherRow(t: any, includeProjectId = true) {
   return {
     id: t.id,
+    ...(includeProjectId ? { projectId: t.project_id } : {}),
     name: t.name,
     longName: t.long_name,
     code: t.code,
@@ -634,9 +681,10 @@ export function mapTeacherRow(t: any) {
   };
 }
 
-export function mapStudentRow(s: any) {
+export function mapStudentRow(s: any, includeProjectId = true) {
   return {
     id: s.id,
+    ...(includeProjectId ? { projectId: s.project_id } : {}),
     parentId: s.parent_id,
     level: s.level,
     name: s.name,
@@ -646,9 +694,10 @@ export function mapStudentRow(s: any) {
   };
 }
 
-export function mapActivityRow(a: any) {
+export function mapActivityRow(a: any, includeProjectId = true) {
   return {
     id: a.id,
+    ...(includeProjectId ? { projectId: a.project_id } : {}),
     fetActivityId: a.fet_activity_id,
     activityGroupId: a.activity_group_id,
     subject: a.subject_name,
@@ -666,6 +715,7 @@ export function mapActivityRow(a: any) {
 export function mapConstraintRow(c: any, includeCreatedAt = true) {
   const base = {
     id: c.id,
+    projectId: c.project_id,
     category: c.category as 'TIME' | 'SPACE',
     constraintType: c.constraint_type,
     weightPercentage: Number(c.weight_percentage),

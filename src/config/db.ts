@@ -191,5 +191,29 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_timetable_jobs_created_at ON timetable_jobs (created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_timetable_jobs_project ON timetable_jobs (project_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_allocations_job ON timetable_allocations (job_id, day_name, hour_name);
+
+    CREATE INDEX IF NOT EXISTS idx_activities_teachers_gin
+      ON activities USING GIN (teachers jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_activities_students_gin
+      ON activities USING GIN (students jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_activities_activity_tags_gin
+      ON activities USING GIN (activity_tags jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_teachers_qualified_subjects_gin
+      ON teachers USING GIN (qualified_subjects jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_rooms_sets_of_real_rooms_gin
+      ON rooms USING GIN (sets_of_real_rooms jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_allocations_teachers_gin
+      ON timetable_allocations USING GIN (teachers jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_allocations_students_gin
+      ON timetable_allocations USING GIN (students jsonb_path_ops);
+
+    CREATE INDEX IF NOT EXISTS idx_allocations_activity_tags_gin
+      ON timetable_allocations USING GIN (activity_tags jsonb_path_ops);
   `);
 }

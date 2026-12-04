@@ -42,9 +42,11 @@ PORT=3000
 ```bash
 npm install
 npm run seed:db     # Initialize all 13 Neon DB tables & ingest 8 official + master FET datasets
-npm run build       # Download/cache fet-cl (Linux) + compile TypeScript
+npm run build       # Ensure FET solver assets + compile TypeScript
 npm start           # Run Express API + BullMQ worker
 ```
+
+The FET installer uses Node.js on Windows and Linux. The official solver bundle is Linux-only, so Windows can build the API, but the FET worker must run on Linux.
 
 ---
 
