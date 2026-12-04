@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 import { Request, Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
+import type { PoolClient } from 'pg';
+import { lockProjectWrites, renameEntityReferences, type EntityTable } from '../services/entityReferences';
 import {
   mapActivityRow,
   mapActivityTagRow,
@@ -161,7 +163,7 @@ interface ColumnPair {
 
 interface EntityCrudConfig<TCreate extends z.ZodRawShape> {
   segment: string;
-  table: string;
+  table: EntityTable;
   responseKey: string;
   idParam: string;
   label: string;
@@ -231,12 +233,27 @@ function registerEntityCrudRoutes<TCreate extends z.ZodRawShape>(cfg: EntityCrud
       const pairs = cfg.buildUpdate(body);
       const setSql = pairs.map((p, idx) => `${p.column} = COALESCE($${idx + 1}, ${p.column})`).join(', ');
       const values = [...pairs.map((p) => p.value), entityId, project.id];
-      const { rows } = await pool.query(
-        `UPDATE ${cfg.table} SET ${setSql} WHERE id = $${pairs.length + 1} AND project_id = $${pairs.length + 2} RETURNING *`,
-        values
-      );
-      if (rows.length === 0) return res.status(404).json({ error: `${cfg.label} not found` });
-      return res.json(rows[0]);
+      const row = await withTransaction(async (client) => {
+        await lockProjectWrites(client, project.id);
+        const previous = await client.query<{ name: string }>(
+          `SELECT name FROM ${cfg.table} WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+          [entityId, project.id]
+        );
+        if (!previous.rows[0]) return undefined;
+
+        const { rows } = await client.query(
+          `UPDATE ${cfg.table} SET ${setSql} WHERE id = $${pairs.length + 1} AND project_id = $${pairs.length + 2} RETURNING *`,
+          values
+        );
+        const updated = rows[0];
+        const oldName = previous.rows[0].name;
+        if (oldName !== updated.name) {
+          await renameEntityReferences(client, project.id, cfg.table, oldName, updated.name);
+        }
+        return updated;
+      });
+      if (!row) return res.status(404).json({ error: `${cfg.label} not found` });
+      return res.json(row);
     })
   );
 
@@ -448,6 +465,7 @@ entitiesRouter.post(
     if (!body) return;
 
     const result = await withTransaction(async (client) => {
+      await lockProjectWrites(client, project.id);
       const maxRes = await client.query(
         `SELECT COALESCE(MAX(fet_activity_id), 0)::int AS max_id FROM activities WHERE project_id = $1`,
         [project.id]
@@ -530,36 +548,81 @@ entitiesRouter.patch(
     const body = parseBody(ActivityPatchSchema, req.body, res);
     if (!body) return;
 
-    const { rows } = await pool.query(
-      `UPDATE activities
-       SET subject_name = COALESCE($1, subject_name),
-           teachers = COALESCE($2, teachers),
-           students = COALESCE($3, students),
-           activity_tags = COALESCE($4, activity_tags),
-           duration = COALESCE($5, duration),
-           active = COALESCE($6, active),
-           comments = COALESCE($7, comments)
-       WHERE id = $8 AND project_id = $9 RETURNING *`,
-      [
-        body.subject ?? null,
-        body.teachers ? JSON.stringify(body.teachers) : null,
-        body.students ? JSON.stringify(body.students) : null,
-        body.activityTags ? JSON.stringify(body.activityTags) : null,
-        body.duration ?? null,
-        body.active ?? null,
-        body.comments ?? null,
-        activityId,
-        project.id,
-      ]
-    );
-    if (rows.length === 0) return res.status(404).json({ error: 'Activity not found' });
-    return res.json(rows[0]);
+    const row = await withTransaction(async (client) => {
+      await lockProjectWrites(client, project.id);
+      const { rows } = await client.query(
+        `UPDATE activities
+         SET subject_name = COALESCE($1, subject_name),
+             teachers = COALESCE($2, teachers),
+             students = COALESCE($3, students),
+             activity_tags = COALESCE($4, activity_tags),
+             duration = COALESCE($5, duration),
+             active = COALESCE($6, active),
+             comments = COALESCE($7, comments)
+         WHERE id = $8 AND project_id = $9 RETURNING *`,
+        [
+          body.subject ?? null,
+          body.teachers ? JSON.stringify(body.teachers) : null,
+          body.students ? JSON.stringify(body.students) : null,
+          body.activityTags ? JSON.stringify(body.activityTags) : null,
+          body.duration ?? null,
+          body.active ?? null,
+          body.comments ?? null,
+          activityId,
+          project.id,
+        ]
+      );
+      const updated = rows[0];
+      if (!updated || body.duration === undefined) return updated;
+      if (updated.activity_group_id === 0) {
+        const result = await client.query(
+          'UPDATE activities SET total_duration = duration WHERE project_id = $1 AND id = $2 RETURNING *',
+          [project.id, activityId]
+        );
+        return result.rows[0];
+      }
+      const siblings = await syncSplitDuration(client, project.id, updated.activity_group_id);
+      return siblings.find((sibling) => sibling.id === activityId);
+    });
+    if (!row) return res.status(404).json({ error: 'Activity not found' });
+    return res.json(row);
   })
 );
 
-registerProjectDeleteRoute(entitiesRouter, {
-  segment: 'activities',
-  table: 'activities',
-  idParam: 'activityId',
-  label: 'Activity',
-});
+async function syncSplitDuration(client: PoolClient, projectId: string, groupId: number) {
+  const { rows } = await client.query(
+    `UPDATE activities
+     SET total_duration = (
+       SELECT SUM(duration)::int FROM activities WHERE project_id = $1 AND activity_group_id = $2
+     )
+     WHERE project_id = $1 AND activity_group_id = $2
+     RETURNING *`,
+    [projectId, groupId]
+  );
+  return rows;
+}
+
+entitiesRouter.delete(
+  '/api/projects/:projectId/activities/:activityId',
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const activityId = parseUuidParam(req.params.activityId, 'activityId', res);
+    if (!activityId) return;
+
+    const deleted = await withTransaction(async (client) => {
+      await lockProjectWrites(client, project.id);
+      const { rows } = await client.query<{ activity_group_id: number }>(
+        'DELETE FROM activities WHERE id = $1 AND project_id = $2 RETURNING activity_group_id',
+        [activityId, project.id]
+      );
+      if (!rows[0]) return false;
+      if (rows[0].activity_group_id !== 0) {
+        await syncSplitDuration(client, project.id, rows[0].activity_group_id);
+      }
+      return true;
+    });
+    if (!deleted) return res.status(404).json({ error: 'Activity not found' });
+    return res.json({ deleted: true, activityId });
+  })
+);
