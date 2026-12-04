@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "FET Timetabling API Platform v2.0",
-    "description": "Complete Postman v2.1 collection for the Neon-backed FET 7.14.0 Timetabling Platform (Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock).",
+    "description": "Complete Postman v2.1 collection for the Neon-backed FET 7.14.0 Timetabling Platform (Normalized camelCase DTOs, optional ?limit=&offset=&search= pagination, Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -38,6 +38,10 @@
         {
           "name": "List All Seeded & Custom Projects",
           "request": { "method": "GET", "url": "{{baseUrl}}/api/projects" }
+        },
+        {
+          "name": "List Projects (Paginated & Search)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects?limit=10&offset=0&search=university" }
         },
         {
           "name": "Get Project Details & Counts",
@@ -130,7 +134,9 @@
         { "name": "List Activity Tags", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activity-tags" } },
         { "name": "List Teachers", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/teachers" } },
         { "name": "List Student Hierarchy (Flat + Tree)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/students" } },
+        { "name": "List Students (Paginated Flat + Full Tree)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/students?limit=20&offset=0" } },
         { "name": "List Activities (Filtered by Tag=Lab)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?tag=Lab" } },
+        { "name": "List Activities (Paginated & Search)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?limit=20&offset=0&search=CS" } },
         {
           "name": "Create Split Activity (2+1h with MinDays)",
           "request": {
