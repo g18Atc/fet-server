@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS timetable_allocations (
   day_name VARCHAR(120) NOT NULL,
   hour_name VARCHAR(120) NOT NULL,
   room_name VARCHAR(255),
+  real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb,
   building_name VARCHAR(255),
   subject_name VARCHAR(255) NOT NULL DEFAULT '',
   teachers JSONB NOT NULL DEFAULT '[]'::jsonb,

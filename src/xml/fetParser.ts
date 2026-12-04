@@ -21,6 +21,7 @@ export interface ScheduledSlot {
   activityTags?: string[];
   duration?: number;
   building?: string | null;
+  realRooms?: string[];
 }
 
 export interface SoftConflictsReport {
@@ -52,11 +53,17 @@ export function parseActivitiesXml(xmlContent: string): ScheduledSlot[] {
 
   return rawActivities.map((item: any) => {
     const roomValue = item.Room !== undefined && item.Room !== null ? String(item.Room).trim() : '';
+    const rawRealRooms = item.Real_Room;
+    const realRooms = (Array.isArray(rawRealRooms) ? rawRealRooms : [rawRealRooms])
+      .filter((room) => room !== undefined && room !== null)
+      .map((room) => String(room).trim())
+      .filter((room) => room.length > 0);
     return {
       activityId: Number(item.Id),
       day: String(item.Day ?? ''),
       hour: String(item.Hour ?? ''),
       room: roomValue.length > 0 ? roomValue : null,
+      ...(realRooms.length > 0 ? { realRooms } : {}),
     };
   });
 }
@@ -130,8 +137,13 @@ export function buildEnrichedTimetable(
     for (const studentSet of slot.students ?? []) {
       (byStudentSet[studentSet] ??= []).push(slot);
     }
-    const roomKey = slot.room ?? 'UNASSIGNED';
-    (byRoom[roomKey] ??= []).push(slot);
+    const roomKeys = new Set([
+      ...(slot.room ? [slot.room] : ['UNASSIGNED']),
+      ...(slot.realRooms ?? []),
+    ]);
+    for (const roomKey of roomKeys) {
+      (byRoom[roomKey] ??= []).push(slot);
+    }
     (byDay[slot.day] ??= []).push(slot);
   }
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
@@ -25,7 +26,14 @@ stubModule(require.resolve('../dist/config/redis'), {
   withTimeout: (promise) => promise,
 });
 stubModule(require.resolve('../dist/worker/fetWorker'), {
-  fetQueue: { add: async () => ({}) },
+  fetQueue: {
+    add: async () => ({}),
+    getJob: async () => null,
+    getJobs: async () => [],
+    close: async () => {},
+  },
+  startFetWorker: () => ({ close: async () => {} }),
+  reconcileOrphanedRunningJobs: async () => 0,
 });
 
 const {
@@ -37,9 +45,26 @@ const {
   mapRoomRow,
   mapStudentRow,
   mapTeacherRow,
+  compileProjectToFetXml,
+  persistSolvedAllocations,
 } = require('../dist/services/projectService');
 const { entitiesRouter } = require('../dist/routes/entities');
 const { projectsRouter } = require('../dist/routes/projects');
+const {
+  buildEnrichedTimetable,
+  parseActivitiesXml,
+} = require('../dist/xml/fetParser');
+const {
+  cancelActiveFetProcess,
+  markFetJobActive,
+  markFetJobFinished,
+  trackActiveFetProcess,
+} = require('../dist/worker/processControl');
+const {
+  getOrphanedRunningJobIds,
+  reconcileOrphanedRunningJobs,
+} = require('../dist/worker/jobRecovery');
+const { app: apiApp } = require('../dist/server');
 
 const projectId = '10000000-0000-4000-8000-000000000001';
 const yearId = '20000000-0000-4000-8000-000000000001';
@@ -82,6 +107,7 @@ const app = express();
 app.use(express.json());
 app.use(entitiesRouter);
 app.use(projectsRouter);
+app.use(apiApp);
 
 let server;
 let baseUrl;
@@ -510,6 +536,330 @@ test('project detail uses one SQL COUNT query and no snapshot query', async () =
   assert.equal(queryCalls.length, 1);
 });
 
+test('virtual room allocations parse and appear under real-room view keys', () => {
+  const slots = parseActivitiesXml(`
+    <Activities_Timetable>
+      <Activity>
+        <Id>42</Id>
+        <Day>Monday</Day>
+        <Hour>09:00</Hour>
+        <Room>Virtual Lab</Room>
+        <Real_Room>Lab A</Real_Room>
+        <Real_Room>Lab B</Real_Room>
+      </Activity>
+    </Activities_Timetable>
+  `);
+  assert.deepEqual(slots[0].realRooms, ['Lab A', 'Lab B']);
+
+  const enriched = buildEnrichedTimetable(slots);
+  assert.equal(enriched.views.byRoom['Virtual Lab'].length, 1);
+  assert.equal(enriched.views.byRoom['Lab A'][0].activityId, 42);
+  assert.equal(enriched.views.byRoom['Lab B'][0].activityId, 42);
+});
+
+test('virtual room allocations persist realRooms JSONB', async () => {
+  const originalConnect = pool.connect.bind(pool);
+  const statements = [];
+  pool.connect = async () => ({
+    query: async (sql, params = []) => {
+      statements.push({ sql: String(sql), params });
+      return { rows: [] };
+    },
+    release: () => {},
+  });
+
+  try {
+    await persistSolvedAllocations(
+      'job-id',
+      projectId,
+      [
+        {
+          activityId: 42,
+          day: 'Monday',
+          hour: '09:00',
+          room: 'Virtual Lab',
+          realRooms: ['Lab A', 'Lab B'],
+        },
+      ]
+    );
+    const insert = statements.find(({ sql }) => sql.includes('INSERT INTO timetable_allocations'));
+    assert.ok(insert);
+    assert.match(insert.sql, /real_rooms/);
+    assert.equal(insert.params[7], JSON.stringify(['Lab A', 'Lab B']));
+  } finally {
+    pool.connect = originalConnect;
+  }
+});
+
+test('normalized allocation API exposes persisted realRooms', async () => {
+  const jobId = '50000000-0000-4000-8000-000000000002';
+  queryHandler = async (sql, params) => {
+    assert.match(String(sql), /FROM timetable_allocations/);
+    assert.deepEqual(params, [jobId]);
+    return {
+      rows: [{
+        id: 'allocation-id',
+        fet_activity_id: 42,
+        day_name: 'Monday',
+        hour_name: '09:00',
+        room_name: 'Virtual Lab',
+        real_rooms: ['Lab A', 'Lab B'],
+        building_name: '',
+        subject_name: 'Science',
+        teachers: [],
+        students: [],
+        activity_tags: [],
+        duration: 1,
+        is_time_locked: false,
+        is_space_locked: false,
+      }],
+    };
+  };
+
+  const response = await fetch(`${baseUrl}/api/jobs/${jobId}/allocations`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.allocations[0].realRooms, ['Lab A', 'Lab B']);
+});
+
+test('auto-assign room compilation is opt-in and only applies without active space constraints', async () => {
+  let includeActiveSpaceConstraint = false;
+  queryHandler = async (sql) => {
+    const text = String(sql);
+    if (text.includes('FROM projects')) {
+      return {
+        rows: [{
+          id: projectId,
+          slug: 'test-project',
+          name: 'Test Project',
+          mode: 'Official',
+          fet_version: '7.14.0',
+          comments: '',
+          source: 'test',
+          created_at: new Date(0),
+          updated_at: new Date(0),
+        }],
+      };
+    }
+    if (text.includes('FROM project_days')) {
+      return { rows: [{ id: 'day-id', project_id: projectId, sort_order: 0, name: 'Monday', long_name: '' }] };
+    }
+    if (text.includes('FROM project_hours')) {
+      return { rows: [{ id: 'hour-id', project_id: projectId, sort_order: 0, name: '09:00', long_name: '' }] };
+    }
+    if (text.includes('FROM rooms')) {
+      return {
+        rows: [{
+          id: 'room-id',
+          project_id: projectId,
+          building_id: null,
+          building_name: '',
+          name: 'Room A',
+          long_name: '',
+          code: '',
+          capacity: 30,
+          is_virtual: false,
+          sets_of_real_rooms: [],
+          comments: '',
+        }],
+      };
+    }
+    if (text.includes('FROM activities')) {
+      return {
+        rows: [{
+          id: 'activity-id',
+          project_id: projectId,
+          fet_activity_id: 42,
+          activity_group_id: 0,
+          subject_name: 'Science',
+          teachers: [],
+          students: [],
+          activity_tags: [],
+          duration: 1,
+          total_duration: 1,
+          number_of_students: null,
+          active: true,
+          comments: '',
+        }],
+      };
+    }
+    if (text.includes('FROM buildings') || text.includes('FROM subjects') ||
+        text.includes('FROM activity_tags') || text.includes('FROM teachers') ||
+        text.includes('FROM student_sets')) {
+      return { rows: [] };
+    }
+    if (text.includes('FROM constraints')) {
+      return {
+        rows: includeActiveSpaceConstraint
+          ? [{
+              id: 'constraint-id',
+              project_id: projectId,
+              category: 'SPACE',
+              constraint_type: 'ConstraintRoomNotAvailableTimes',
+              weight_percentage: 100,
+              active: true,
+              payload: {},
+              comments: '',
+              created_at: new Date(0),
+            }]
+          : [],
+      };
+    }
+    throw new Error(`Unexpected SQL in auto room compilation test: ${text}`);
+  };
+
+  const defaultXml = await compileProjectToFetXml(projectId);
+  const enabledXml = await compileProjectToFetXml(projectId, {
+    autoAssignAnyRoomIfUnconstrained: true,
+  });
+
+  assert.ok(defaultXml);
+  assert.ok(enabledXml);
+  assert.doesNotMatch(defaultXml, /ConstraintActivityPreferredRooms/);
+  assert.match(enabledXml, /ConstraintActivityPreferredRooms/);
+  assert.match(enabledXml, /<Activity_Id>42<\/Activity_Id>/);
+  assert.match(enabledXml, /<Preferred_Room>Room A<\/Preferred_Room>/);
+
+  includeActiveSpaceConstraint = true;
+  const constrainedXml = await compileProjectToFetXml(projectId, {
+    autoAssignAnyRoomIfUnconstrained: true,
+  });
+  assert.ok(constrainedXml);
+  assert.doesNotMatch(constrainedXml, /ConstraintActivityPreferredRooms/);
+});
+
+test('startup recovery selects RUNNING jobs without an active queue job', () => {
+  assert.deepEqual(
+    getOrphanedRunningJobIds(
+      ['orphaned-job', 'active-job'],
+      ['active-job']
+    ),
+    ['orphaned-job']
+  );
+});
+
+test('startup recovery marks only orphaned RUNNING jobs as FAILED', async () => {
+  const statements = [];
+  const updatedIds = [];
+  const count = await reconcileOrphanedRunningJobs(
+    async (sql, params = []) => {
+      statements.push(String(sql));
+      if (String(sql).startsWith('SELECT id FROM timetable_jobs')) {
+        return { rows: [{ id: 'orphaned-job' }, { id: 'active-job' }] };
+      }
+      updatedIds.push(...params[0]);
+      return { rows: [] };
+    },
+    async () => [{ id: 'active-job', data: { jobId: 'active-job' } }]
+  );
+
+  assert.equal(count, 1);
+  assert.deepEqual(updatedIds, ['orphaned-job']);
+  assert.equal(statements.length, 2);
+  assert.match(statements[1], /status = 'FAILED'/);
+});
+
+test('job cancellation terminates the child and removes its work directory', async () => {
+  const jobId = '50000000-0000-4000-8000-000000000001';
+  const workDir = path.join(os.tmpdir(), 'fet_jobs', jobId);
+  await fsp.mkdir(workDir, { recursive: true });
+  await fsp.writeFile(path.join(workDir, 'temp.txt'), 'temporary');
+
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  await new Promise((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  trackActiveFetProcess(jobId, child);
+
+  queryHandler = async (sql) => {
+    const text = String(sql);
+    if (text.includes('SELECT status FROM timetable_jobs')) {
+      return {
+        rows: [{ status: queryCalls.some((call) => call.sql.includes("status = 'CANCELLED'")) ? 'CANCELLED' : 'RUNNING' }],
+      };
+    }
+    if (text.includes('UPDATE timetable_jobs') && text.includes("status = 'CANCELLED'")) {
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected SQL in cancellation test: ${text}`);
+  };
+  queryCalls.length = 0;
+  const started = Date.now();
+  const response = await fetch(`${baseUrl}/api/jobs/${jobId}/cancel`, {
+    method: 'POST',
+  });
+  const elapsedMs = Date.now() - started;
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { jobId, status: 'CANCELLED' });
+  assert.ok(elapsedMs < 3000, `cancellation took ${elapsedMs}ms`);
+  await assert.rejects(fsp.access(workDir));
+  assert.ok(child.killed);
+  assert.notEqual(child.signalCode, null);
+});
+
+test('job cancellation marks queued database-only jobs CANCELLED', async () => {
+  const jobId = '50000000-0000-4000-8000-000000000004';
+  queryHandler = async (sql) => {
+    const text = String(sql);
+    if (text.includes('SELECT status FROM timetable_jobs')) {
+      return { rows: [{ status: 'PENDING' }] };
+    }
+    if (text.includes("status = 'CANCELLED'") && text.includes("status = 'PENDING'")) {
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected SQL in pending cancellation test: ${text}`);
+  };
+
+  const response = await fetch(`${baseUrl}/api/jobs/${jobId}/cancel`, {
+    method: 'POST',
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { jobId, status: 'CANCELLED' });
+});
+
+test('job cancellation is retained if requested just before fet-cl starts', async () => {
+  const jobId = '50000000-0000-4000-8000-000000000003';
+  markFetJobActive(jobId);
+  const cancelled = cancelActiveFetProcess(jobId);
+
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  await new Promise((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  trackActiveFetProcess(jobId, child);
+
+  assert.equal(await cancelled, true);
+  assert.notEqual(child.signalCode, null);
+  markFetJobFinished(jobId);
+});
+
+test('job cancellation escalates from SIGTERM to SIGKILL within three seconds', async () => {
+  const child = new EventEmitter();
+  const signals = [];
+  child.kill = (signal) => {
+    signals.push(signal);
+    if (signal === 'SIGKILL') {
+      setImmediate(() => child.emit('close', null, 'SIGKILL'));
+    }
+    return true;
+  };
+  trackActiveFetProcess('force-kill-job', child);
+  const started = Date.now();
+
+  assert.equal(await cancelActiveFetProcess('force-kill-job'), true);
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  assert.ok(Date.now() - started < 3000);
+});
+
 test('canonical and runtime schemas index every JSONB array column', () => {
   const root = path.join(__dirname, '..');
   const schema = fs.readFileSync(path.join(root, 'db', 'schema.sql'), 'utf8');
@@ -517,6 +867,8 @@ test('canonical and runtime schemas index every JSONB array column', () => {
     path.join(root, 'src', 'config', 'db.ts'),
     'utf8'
   );
+  assert.match(schema, /real_rooms JSONB NOT NULL DEFAULT '\[\]'::jsonb/);
+  assert.match(runtimeSchema, /ADD COLUMN IF NOT EXISTS real_rooms JSONB/);
   const expectedIndexes = [
     'idx_activities_teachers_gin',
     'idx_activities_students_gin',
