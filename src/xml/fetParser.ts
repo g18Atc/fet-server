@@ -15,6 +15,7 @@ export interface ScheduledSlot {
   day: string;
   hour: string;
   room: string | null;
+  realRooms?: string[];
   teachers?: string[];
   subject?: string;
   students?: string[];
@@ -52,11 +53,20 @@ export function parseActivitiesXml(xmlContent: string): ScheduledSlot[] {
 
   return rawActivities.map((item: any) => {
     const roomValue = item.Room !== undefined && item.Room !== null ? String(item.Room).trim() : '';
+    const rawRealRooms = Array.isArray(item.Real_Room)
+      ? item.Real_Room
+      : [item.Real_Room];
+    const realRooms = rawRealRooms
+      .filter((room: unknown) => room !== undefined && room !== null)
+      .map((room: unknown) => String(room).trim())
+      .filter((room: string) => room.length > 0);
+
     return {
       activityId: Number(item.Id),
       day: String(item.Day ?? ''),
       hour: String(item.Hour ?? ''),
       room: roomValue.length > 0 ? roomValue : null,
+      ...(realRooms.length > 0 ? { realRooms } : {}),
     };
   });
 }

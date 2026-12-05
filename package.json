@@ -7,7 +7,13 @@
   "scripts": {
     "install:fet": "node scripts/install-fet.js",
     "build": "npm run install:fet && tsc",
-    "test": "tsc && node --test",
+    "typecheck": "tsc --noEmit && tsc --project tsconfig.test.json",
+    "lint": "eslint src tests/vitest vitest.config.mts eslint.config.mjs --max-warnings=0",
+    "openapi:lint": "redocly lint docs/openapi.yml --extends minimal --skip-rule no-server-example.com",
+    "test:unit": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:acceptance": "tsc && node --test tests/fet-api-acceptance.test.js",
+    "test": "npm run test:unit && npm run test:acceptance",
     "seed:db": "tsc && node dist/scripts/seedNeon.js",
     "start": "node dist/server.js"
   },
@@ -25,5 +31,17 @@
     "pg": "^8.12.0",
     "typescript": "^5.5.0",
     "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@redocly/cli": "^2.87.0",
+    "@types/supertest": "^7.2.1",
+    "@vitest/coverage-v8": "^4.1.12",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "supertest": "^7.3.2",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1"
   }
 }

@@ -8,12 +8,15 @@ info:
     complete FET entity CRUD, lossless storage of all 150+ time/space constraints,
     .fet XML & CSV import/export, pre-solve statistics, single/multi-variant solving,
     FET perspective views, and permanent time/space locking. Ready for Bruno OpenAPI V3 import.
+    Authentication and role-based authorization are not currently implemented.
 
 servers:
   - url: https://fet-server-3ke1.onrender.com
     description: Production Server (Render)
   - url: http://localhost:3000
     description: Local Development Server
+
+security: []
 
 tags:
   - name: Health & Catalog
