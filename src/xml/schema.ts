@@ -1,7 +1,13 @@
 import { z } from 'zod';
 
 export const JobIdParamSchema = z.string().uuid();
-export const JobStatusSchema = z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED']);
+export const JobStatusSchema = z.enum([
+  'PENDING',
+  'RUNNING',
+  'DONE',
+  'FAILED',
+  'CANCELLED',
+]);
 export const FetModeSchema = z.enum(['Official', 'Mornings-Afternoons', 'Block-Planning', 'Terms']);
 
 export type JobStatus = z.infer<typeof JobStatusSchema>;

@@ -8,6 +8,13 @@ import { pool } from '../config/db';
 import { persistSolvedAllocations } from '../services/projectService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import {
+  FetJobCancelledError,
+  markFetJobActive,
+  markFetJobFinished,
+  trackActiveFetProcess,
+} from './processControl';
+import { reconcileOrphanedRunningJobs as reconcileRunningJobs } from './jobRecovery';
+import {
   buildEnrichedTimetable,
   EnrichedTimetableResult,
   parseActivitiesXml,
@@ -69,6 +76,7 @@ function appendCappedLog(current: string, chunk: Buffer): string {
 }
 
 function runFetBinary(
+  jobId: string,
   inputPath: string,
   outputDir: string,
   timeLimitSec = 45,
@@ -105,22 +113,9 @@ function runFetBinary(
     });
 
     let logs = '';
-    let settled = false;
-    let killTimer: NodeJS.Timeout | undefined;
-
-    const cleanupTimers = () => {
-      clearTimeout(watchdog);
-      if (killTimer) clearTimeout(killTimer);
-    };
-
+    const active = trackActiveFetProcess(jobId, child);
     const watchdog = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGTERM');
-      killTimer = setTimeout(() => {
-        if (!child.killed) child.kill('SIGKILL');
-      }, 3000);
-      reject(new Error(`fet-cl timed out after ${timeoutMs / 1000}s:\n${logs}`));
+      active.terminate(new Error(`fet-cl timed out after ${timeoutMs / 1000}s`));
     }, timeoutMs);
 
     child.stdout.on('data', (chunk: Buffer) => {
@@ -131,17 +126,19 @@ function runFetBinary(
     });
 
     child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      cleanupTimers();
+      clearTimeout(watchdog);
+      if (active.reason) {
+        reject(new Error(`${active.reason.message}:\n${logs}`, { cause: active.reason }));
+        return;
+      }
       reject(err);
     });
 
     child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      cleanupTimers();
-      if (code === 0) {
+      clearTimeout(watchdog);
+      if (active.reason) {
+        reject(new Error(`${active.reason.message}:\n${logs}`, { cause: active.reason }));
+      } else if (code === 0) {
         resolve(logs);
       } else {
         reject(new Error(`fet-cl exited with code ${code}:\n${logs}`));
@@ -212,16 +209,22 @@ export function startFetWorker() {
       const inputFile = path.join(workDir, 'input.fet');
       const outputDir = path.join(workDir, 'out');
 
-      await pool.query(
-        `UPDATE timetable_jobs SET status = 'RUNNING', updated_at = NOW() WHERE id = $1`,
-        [jobId]
-      );
-
+      markFetJobActive(jobId);
       try {
+        await pool.query(
+          `UPDATE timetable_jobs SET status = 'RUNNING', updated_at = NOW() WHERE id = $1`,
+          [jobId]
+        );
         await fs.mkdir(outputDir, { recursive: true });
         await fs.writeFile(inputFile, rawXml, 'utf-8');
 
-        const stdout = await runFetBinary(inputFile, outputDir, timeLimitSeconds, randomSeed);
+        const stdout = await runFetBinary(
+          jobId,
+          inputFile,
+          outputDir,
+          timeLimitSeconds,
+          randomSeed
+        );
 
         const { activitiesXmlPath, softConflictsPath } = await findOutputFiles(outputDir);
         if (!activitiesXmlPath) {
@@ -281,20 +284,26 @@ export function startFetWorker() {
 
         return resultPayload;
       } catch (err: any) {
+        const status = err?.cause instanceof FetJobCancelledError ? 'CANCELLED' : 'FAILED';
         await pool.query(
-          `UPDATE timetable_jobs SET status = 'FAILED', error = $1, updated_at = NOW() WHERE id = $2`,
-          [err.message || 'Unknown solver error', jobId]
+          `UPDATE timetable_jobs SET status = $1, error = $2, updated_at = NOW() WHERE id = $3`,
+          [status, err.message || 'Unknown solver error', jobId]
         );
         throw err;
       } finally {
         // Always clean up temp directory to protect ephemeral disk
-        await fs.rm(workDir, { recursive: true, force: true });
+        try {
+          await fs.rm(workDir, { recursive: true, force: true });
+        } finally {
+          markFetJobFinished(jobId);
+        }
       }
     },
     {
       connection: redis,
       concurrency: 1, // Strict cap for Render Free 512MB RAM
-      lockDuration: 120_000,
+      lockDuration: 660_000,
+      lockRenewTime: 30_000,
     }
   );
 
@@ -307,4 +316,17 @@ export function startFetWorker() {
   });
 
   return worker;
+}
+
+export async function reconcileOrphanedRunningJobs(): Promise<number> {
+  return reconcileRunningJobs(
+    (sql, params) => pool.query(sql, params),
+    async () => {
+      const activeJobs = await fetQueue.getJobs(['active'], 0, -1);
+      return activeJobs.map((job) => ({
+        id: String(job.id),
+        data: { jobId: job.data.jobId },
+      }));
+    }
+  );
 }

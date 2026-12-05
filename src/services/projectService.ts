@@ -726,7 +726,10 @@ export function mapConstraintRow(c: any, includeCreatedAt = true) {
   return includeCreatedAt ? { ...base, createdAt: c.created_at } : base;
 }
 
-export async function compileProjectToFetXml(projectId: string): Promise<string | null> {
+export async function compileProjectToFetXml(
+  projectId: string,
+  options: { autoAssignAnyRoomIfUnconstrained?: boolean } = {}
+): Promise<string | null> {
   const snap = await loadProjectSnapshot(projectId);
   if (!snap) return null;
 
@@ -750,6 +753,27 @@ export async function compileProjectToFetXml(projectId: string): Promise<string 
       if (c.constraintType === 'ConstraintBasicCompulsorySpace') hasCompulsorySpace = true;
       (spaceList[c.constraintType] ??= []).push(entry);
     }
+  }
+
+  const hasActiveSpaceConstraints = snap.constraints.some(
+    (constraint) =>
+      constraint.category === 'SPACE' &&
+      constraint.active &&
+      constraint.constraintType !== 'ConstraintBasicCompulsorySpace'
+  );
+  if (
+    options.autoAssignAnyRoomIfUnconstrained &&
+    !hasActiveSpaceConstraints &&
+    snap.rooms.length > 0
+  ) {
+    spaceList.ConstraintActivityPreferredRooms = snap.activities.map((activity) => ({
+      Weight_Percentage: 100,
+      Activity_Id: activity.fetActivityId,
+      Number_of_Preferred_Rooms: snap.rooms.length,
+      Preferred_Room: snap.rooms.map((room) => room.name),
+      Active: true,
+      Comments: 'Automatically allow any room when no active space constraints exist',
+    }));
   }
 
   if (!hasCompulsoryTime) {
@@ -1340,6 +1364,7 @@ export async function persistSolvedAllocations(
         'day_name',
         'hour_name',
         'room_name',
+        'real_rooms',
         'building_name',
         'subject_name',
         'teachers',
@@ -1355,6 +1380,7 @@ export async function persistSolvedAllocations(
         slot.day,
         slot.hour,
         slot.room ?? null,
+        JSON.stringify(slot.realRooms ?? []),
         slot.building ?? null,
         slot.subject ?? '',
         JSON.stringify(slot.teachers ?? []),

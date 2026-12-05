@@ -15,13 +15,13 @@ export interface ScheduledSlot {
   day: string;
   hour: string;
   room: string | null;
-  realRooms?: string[];
   teachers?: string[];
   subject?: string;
   students?: string[];
   activityTags?: string[];
   duration?: number;
   building?: string | null;
+  realRooms?: string[];
 }
 
 export interface SoftConflictsReport {
@@ -140,8 +140,13 @@ export function buildEnrichedTimetable(
     for (const studentSet of slot.students ?? []) {
       (byStudentSet[studentSet] ??= []).push(slot);
     }
-    const roomKey = slot.room ?? 'UNASSIGNED';
-    (byRoom[roomKey] ??= []).push(slot);
+    const roomKeys = new Set([
+      ...(slot.room ? [slot.room] : ['UNASSIGNED']),
+      ...(slot.realRooms ?? []),
+    ]);
+    for (const roomKey of roomKeys) {
+      (byRoom[roomKey] ??= []).push(slot);
+    }
     (byDay[slot.day] ??= []).push(slot);
   }
 

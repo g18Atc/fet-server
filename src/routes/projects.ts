@@ -40,6 +40,7 @@ const GenerateProjectSchema = z.object({
   timeLimitSeconds: z.number().int().min(5).max(600).default(60),
   variants: z.number().int().min(1).max(3).default(1),
   randomSeed: RandomSeedSchema.optional(),
+  autoAssignAnyRoomIfUnconstrained: z.boolean().default(false),
 });
 
 const ProjectPaginationQuerySchema = z.object({
@@ -439,7 +440,10 @@ projectsRouter.post(
       return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     }
 
-    const rawXml = await compileProjectToFetXml(project.id);
+    const rawXml = await compileProjectToFetXml(project.id, {
+      autoAssignAnyRoomIfUnconstrained:
+        parsed.data.autoAssignAnyRoomIfUnconstrained,
+    });
     if (!rawXml) return res.status(404).json({ error: 'Project not found' });
 
     const jobIds: string[] = [];
