@@ -581,6 +581,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateBuilding
       summary: Update Building
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: buildingId
@@ -677,6 +678,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateRoom
       summary: Update Room
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: roomId
@@ -764,6 +766,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateSubject
       summary: Update Subject
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: subjectId
@@ -850,6 +853,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateActivityTag
       summary: Update Activity Tag
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: tagId
@@ -938,6 +942,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateTeacher
       summary: Update Teacher
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: teacherId
@@ -1025,6 +1030,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateStudentSet
       summary: Update Student Set
+      description: A name change updates matching live references in this project in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: studentSetId
@@ -1140,6 +1146,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: updateActivity
       summary: Update Activity
+      description: Updating duration recalculates total_duration on every split sibling atomically. For an unsplit activity, total_duration equals duration.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: activityId
@@ -1165,6 +1172,7 @@ paths:
       tags: [FET Data CRUD]
       operationId: deleteActivity
       summary: Delete Activity
+      description: Deleting a subactivity recalculates total_duration on the remaining siblings in the same transaction.
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
         - name: activityId

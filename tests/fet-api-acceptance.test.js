@@ -222,12 +222,24 @@ test('shared response mappers expose camelCase identifiers', () => {
   );
 });
 
-test('entity POST and PATCH return both identifiers in camelCase DTOs', async () => {
+test('entity POST and PATCH return both identifiers in camelCase DTOs', async (t) => {
+  t.mock.method(pool, 'connect', async () => ({
+    query: (sql, params) => pool.query(sql, params),
+    release() {},
+  }));
   const buildingId = '30000000-0000-4000-8000-000000000001';
   queryHandler = async (sql) => {
     const text = String(sql);
     if (text.includes('FROM projects WHERE id = $1')) {
       return { rows: [{ id: projectId, slug: 'test-project' }] };
+    }
+    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(text) ||
+        text.includes('UPDATE rooms SET building_name') ||
+        text.includes('SELECT id, payload FROM constraints')) {
+      return { rows: [] };
+    }
+    if (text.includes('SELECT name FROM buildings')) {
+      return { rows: [{ name: 'Lab' }] };
     }
     if (text.includes('INSERT INTO buildings')) {
       return {
