@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "FET Timetabling API Platform v2.0",
-    "description": "Complete Postman v2.1 collection for the Neon-backed FET 7.14.0 Timetabling Platform (Normalized camelCase DTOs, optional ?limit=&offset=&search= pagination, Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock).",
+    "description": "Complete Postman v2.1 collection for the Neon-backed FET 7.14.0 Timetabling Platform (Cookie-backed RBAC Auth via fet.session, Normalized camelCase DTOs, optional ?limit=&offset=&search= pagination, Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -11,6 +11,43 @@
     { "key": "exampleId", "value": "full-university-ingestion", "type": "string" }
   ],
   "item": [
+    {
+      "name": "Auth & RBAC",
+      "item": [
+        {
+          "name": "Register User (Assigns VIEWER)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newuser@example.com\",\n  \"name\": \"New User\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Login (Seeded Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Admin123!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Get Current Session",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/session" }
+        },
+        {
+          "name": "Logout (Destroy Session)",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/logout" }
+        }
+      ]
+    },
     {
       "name": "Health & Catalog",
       "item": [

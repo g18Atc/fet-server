@@ -3,6 +3,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 import { initDb, pool } from './config/db';
@@ -10,12 +11,25 @@ import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
-import { fetQueue, RandomSeedConfig, startFetWorker } from './worker/fetWorker';
+import {
+  fetQueue,
+  RandomSeedConfig,
+  reconcileOrphanedRunningJobs,
+  startFetWorker,
+} from './worker/fetWorker';
+import { cancelActiveFetProcess } from './worker/processControl';
 import { healthRouter } from './routes/health';
 import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
 import { entitiesRouter } from './routes/entities';
 import { constraintsRouter } from './routes/constraints';
+import { authRouter } from './routes/auth';
+import {
+  authenticate,
+  authorize,
+  enforceProjectMembership,
+  Roles,
+} from './middleware/auth';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -199,6 +213,10 @@ app.get('/', (_req, res) => {
 // Mount modular routers
 app.use(healthRouter);
 app.use(fetCatalogRouter);
+app.use(authRouter);
+app.use(authenticate);
+app.use(enforceProjectMembership);
+
 app.use(projectsRouter);
 app.use(entitiesRouter);
 app.use(constraintsRouter);
@@ -239,6 +257,7 @@ app.post('/api/timetables/validate', (req, res) => {
 // 2. Structured JSON -> .fet XML -> BullMQ Job
 app.post(
   '/api/timetables/generate',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const parsed = TimetablePayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -535,6 +554,91 @@ app.get(
   })
 );
 
+app.post(
+  '/api/jobs/:jobId/cancel',
+  asyncHandler(async (req, res) => {
+    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
+    if (!parsedId.success) {
+      return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
+    }
+
+    const jobId = parsedId.data;
+    const { rows } = await pool.query(
+      `SELECT status FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Job not found' });
+    }
+
+    let status = rows[0].status as string;
+    if (status !== 'PENDING' && status !== 'RUNNING') {
+      return res.status(409).json({
+        error: `Job cannot be cancelled while ${status}`,
+        status,
+      });
+    }
+
+    if (status === 'PENDING') {
+      const queuedJob = await fetQueue.getJob(jobId);
+      if (queuedJob) {
+        const queueState = await queuedJob.getState();
+        if (queueState === 'active') {
+          status = 'RUNNING';
+        } else if (
+          ['waiting', 'waiting-children', 'delayed', 'prioritized', 'paused'].includes(
+            queueState
+          )
+        ) {
+          try {
+            await queuedJob.remove();
+          } catch (error) {
+            if ((await queuedJob.getState()) !== 'active') throw error;
+            status = 'RUNNING';
+          }
+        } else {
+          return res.status(409).json({
+            error: `Job cannot be cancelled while queue state is ${queueState}`,
+            status: queueState,
+          });
+        }
+      }
+
+      if (status === 'PENDING') {
+        await pool.query(
+          `UPDATE timetable_jobs
+           SET status = 'CANCELLED', error = 'Cancelled before execution', updated_at = NOW()
+           WHERE id = $1 AND status = 'PENDING'`,
+          [jobId]
+        );
+        return res.json({ jobId, status: 'CANCELLED' });
+      }
+    }
+
+    const terminated = await cancelActiveFetProcess(jobId);
+    if (!terminated) {
+      return res.status(409).json({
+        error: 'Job is active but no local fet-cl process is available to cancel',
+        status: 'RUNNING',
+      });
+    }
+
+    const workDir = path.join(os.tmpdir(), 'fet_jobs', jobId);
+    await fs.rm(workDir, { recursive: true, force: true });
+    await pool.query(
+      `UPDATE timetable_jobs
+       SET status = 'CANCELLED', error = 'Cancelled by request', updated_at = NOW()
+       WHERE id = $1 AND status = 'RUNNING'`,
+      [jobId]
+    );
+    const { rows: finalRows } = await pool.query(
+      `SELECT status FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    return res.json({ jobId, status: finalRows[0]?.status ?? 'CANCELLED' });
+  })
+);
+
 // 10. FET-style perspective views for a completed job
 app.get(
   '/api/jobs/:jobId/views/:viewType',
@@ -625,6 +729,7 @@ app.get(
         day: r.day_name,
         hour: r.hour_name,
         room: r.room_name,
+        realRooms: r.real_rooms ?? [],
         building: r.building_name,
         subject: r.subject_name,
         teachers: r.teachers,
@@ -662,6 +767,7 @@ async function insertLockConstraint(
 // 12. Lock solved placements into project constraints (mirrors FET Timetable -> Lock)
 app.post(
   '/api/jobs/:jobId/lock',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
     if (!jobId) return;
@@ -742,6 +848,7 @@ app.post(
 // 13. Unlock locked constraints generated from a job (mirrors FET Timetable -> Unlock)
 app.post(
   '/api/jobs/:jobId/unlock',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
     if (!jobId) return;
@@ -774,6 +881,7 @@ app.post(
 // 14. Delete a job record and its cached output
 app.delete(
   '/api/jobs/:jobId',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
     if (!parsedId.success) {
@@ -833,6 +941,15 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function bootstrap() {
   await initDb();
+  try {
+    await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ startup recovery');
+    const reconciledCount = await reconcileOrphanedRunningJobs();
+    console.log(`Reconciled ${reconciledCount} orphaned RUNNING job(s).`);
+  } catch (error: any) {
+    console.warn(
+      `Skipping startup job reconciliation because the queue is unavailable: ${error.message}`
+    );
+  }
   const worker = startFetWorker();
   const server = app.listen(PORT, () => {
     console.log(`FET API + BullMQ Worker running on port ${PORT}`);

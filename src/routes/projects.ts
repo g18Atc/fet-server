@@ -15,6 +15,8 @@ import {
   resolveProject,
   slugify,
 } from '../services/projectService.js';
+import { ensureProjectMembership, Roles } from '../services/authService';
+import { authorize } from '../middleware/auth';
 
 
 
@@ -40,6 +42,7 @@ const GenerateProjectSchema = z.object({
   timeLimitSeconds: z.number().int().min(5).max(600).default(60),
   variants: z.number().int().min(1).max(3).default(1),
   randomSeed: RandomSeedSchema.optional(),
+  autoAssignAnyRoomIfUnconstrained: z.boolean().default(false),
 });
 
 const ProjectPaginationQuerySchema = z.object({
@@ -137,6 +140,17 @@ projectsRouter.post(
        RETURNING *`,
       [id, finalSlug, parsed.data.name, parsed.data.mode, parsed.data.comments]
     );
+
+    if (req.user) {
+      const client = await pool.connect();
+      try {
+        await ensureProjectMembership(client, id, req.user.id, Roles.ADMIN);
+      } catch (err: any) {
+        console.error('Failed to seed project membership:', err.message);
+      } finally {
+        client.release();
+      }
+    }
 
     return res.status(201).json(mapProjectRow(rows[0]));
   })
@@ -331,6 +345,7 @@ projectsRouter.patch(
 // Delete project (cascades to all entities, constraints, allocations)
 projectsRouter.delete(
   '/api/projects/:projectId',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const project = await resolveProject(req.params.projectId);
     if (!project) return res.status(404).json({ error: 'Project not found' });
@@ -439,7 +454,10 @@ projectsRouter.post(
       return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     }
 
-    const rawXml = await compileProjectToFetXml(project.id);
+    const rawXml = await compileProjectToFetXml(project.id, {
+      autoAssignAnyRoomIfUnconstrained:
+        parsed.data.autoAssignAnyRoomIfUnconstrained,
+    });
     if (!rawXml) return res.status(404).json({ error: 'Project not found' });
 
     const jobIds: string[] = [];

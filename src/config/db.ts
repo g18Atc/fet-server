@@ -171,6 +171,7 @@ export async function initDb() {
       day_name VARCHAR(120) NOT NULL,
       hour_name VARCHAR(120) NOT NULL,
       room_name VARCHAR(255),
+      real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb,
       building_name VARCHAR(255),
       subject_name VARCHAR(255) NOT NULL DEFAULT '',
       teachers JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -181,6 +182,9 @@ export async function initDb() {
       is_space_locked BOOLEAN NOT NULL DEFAULT FALSE,
       UNIQUE (job_id, fet_activity_id)
     );
+
+    ALTER TABLE timetable_allocations
+      ADD COLUMN IF NOT EXISTS real_rooms JSONB NOT NULL DEFAULT '[]'::jsonb;
 
     CREATE INDEX IF NOT EXISTS idx_project_days_proj ON project_days (project_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_project_hours_proj ON project_hours (project_id, sort_order);
@@ -215,5 +219,41 @@ export async function initDb() {
 
     CREATE INDEX IF NOT EXISTS idx_allocations_activity_tags_gin
       ON timetable_allocations USING GIN (activity_tags jsonb_path_ops);
+
+    CREATE TABLE IF NOT EXISTS users (
+      id UUID PRIMARY KEY,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(32) NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN', 'SCHEDULER', 'VIEWER', 'STUDENT')),
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id UUID PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash VARCHAR(255) NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS project_memberships (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role VARCHAR(32) NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN', 'SCHEDULER', 'VIEWER', 'STUDENT')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (project_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+    CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_project_memberships_project ON project_memberships(project_id);
+    CREATE INDEX IF NOT EXISTS idx_project_memberships_user ON project_memberships(user_id);
   `);
 }

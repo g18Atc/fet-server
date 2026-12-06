@@ -18,6 +18,8 @@ servers:
 tags:
   - name: Health & Catalog
     description: Service directory, liveness/readiness probes, and FET 7.14.0 engine catalog
+  - name: Auth
+    description: Cookie-backed RBAC authentication (register, login, session, logout)
   - name: Projects
     description: Persistent Neon DB timetable workspaces, import/export (.fet/JSON/CSV), statistics, and solve triggers
   - name: FET Data CRUD
@@ -89,6 +91,109 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: Register a new user account (assigns VIEWER role & sets fet.session cookie)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: User registered and session cookie issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "400":
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Authenticate with email & password (sets httpOnly fet.session cookie)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated user & session cookie issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/session:
+    get:
+      tags: [Auth]
+      operationId: getAuthSession
+      summary: Get current authenticated user from fet.session cookie
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: Destroy active session and clear fet.session cookie
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/projects:
     get:
@@ -387,11 +492,16 @@ paths:
                   minimum: 1
                   maximum: 3
                   default: 1
+                autoAssignAnyRoomIfUnconstrained:
+                  type: boolean
+                  default: false
+                  description: Add all project rooms as preferred rooms for each activity only when no active space constraints are present
                 randomSeed:
                   $ref: "#/components/schemas/RandomSeed"
             example:
               timeLimitSeconds: 60
               variants: 1
+              autoAssignAnyRoomIfUnconstrained: false
       responses:
         "202":
           description: Solver job(s) queued
@@ -1435,7 +1545,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [PENDING, RUNNING, DONE, FAILED]
+            enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED]
       responses:
         "200":
           description: Recent jobs list
@@ -1472,6 +1582,34 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /api/jobs/{jobId}/cancel:
+    post:
+      tags: [Jobs & Views]
+      operationId: cancelJob
+      summary: Cancel a Pending or Running Solver Job
+      description: Removes pending jobs from the queue or sends SIGTERM to an active fet-cl process, escalating to SIGKILL after two seconds. Running job work files are removed after the process exits.
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      responses:
+        "200":
+          description: Job cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCancelResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Job has already finished or cannot be cancelled by this worker
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/jobs/{jobId}/views/{viewType}:
     get:
       tags: [Jobs & Views]
@@ -1491,11 +1629,13 @@ paths:
             type: string
       responses:
         "200":
-          description: Perspective view payload
+          description: Perspective view; room-view schedule entries include realRooms when assigned through a virtual room
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                oneOf:
+                  - $ref: "#/components/schemas/JobScheduleViewResponse"
+                  - $ref: "#/components/schemas/JobConflictViewResponse"
 
   /api/jobs/{jobId}/allocations:
     get:
@@ -1534,7 +1674,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericObject"
+                $ref: "#/components/schemas/JobAllocationsResponse"
 
   /api/jobs/{jobId}/lock:
     post:
@@ -1584,6 +1724,13 @@ paths:
                 $ref: "#/components/schemas/GenericObject"
 
 components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: fet.session
+      description: HttpOnly session cookie issued by POST /api/auth/login or /api/auth/register
+
   parameters:
     ProjectIdParam:
       name: projectId
@@ -2075,7 +2222,9 @@ components:
       required: [jobId, status, timeLimitSeconds, isLocked, createdAt, updatedAt]
       properties:
         jobId: { type: string, format: uuid }
-        status: { type: string }
+        status:
+          type: string
+          enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED]
         error: { type: string, nullable: true }
         timeLimitSeconds: { type: integer, nullable: true }
         softConflictWeight: { type: number, nullable: true }
@@ -2092,6 +2241,105 @@ components:
         jobs:
           type: array
           items: { $ref: "#/components/schemas/ProjectJobDTO" }
+
+    JobCancelResponse:
+      type: object
+      required: [jobId, status]
+      properties:
+        jobId: { type: string, format: uuid }
+        status: { type: string, enum: [CANCELLED] }
+
+    ScheduledSlotDTO:
+      type: object
+      required: [activityId, day, hour, room]
+      properties:
+        activityId: { type: integer }
+        day: { type: string }
+        hour: { type: string }
+        room: { type: string, nullable: true }
+        realRooms:
+          type: array
+          description: Physical rooms occupied by this activity when its assigned room is virtual
+          items: { type: string }
+        teachers:
+          type: array
+          items: { type: string }
+        subject: { type: string }
+        students:
+          type: array
+          items: { type: string }
+        activityTags:
+          type: array
+          items: { type: string }
+        duration: { type: integer }
+        building: { type: string, nullable: true }
+
+    JobScheduleViewResponse:
+      type: object
+      required: [jobId, viewType, data]
+      properties:
+        jobId: { type: string, format: uuid }
+        viewType:
+          type: string
+          enum: [teachers, students, rooms, days]
+        keys:
+          type: array
+          items: { type: string }
+        filter: { type: string }
+        data:
+          type: object
+          additionalProperties:
+            type: array
+            items: { $ref: "#/components/schemas/ScheduledSlotDTO" }
+
+    JobConflictViewResponse:
+      type: object
+      required: [jobId, viewType, softConflicts, summary]
+      properties:
+        jobId: { type: string, format: uuid }
+        viewType: { type: string, enum: [conflicts] }
+        softConflicts:
+          $ref: "#/components/schemas/GenericObject"
+        summary:
+          nullable: true
+          $ref: "#/components/schemas/GenericObject"
+
+    JobAllocationDTO:
+      type: object
+      required: [id, activityId, day, hour, room, realRooms, building, subject, teachers, students, activityTags, duration, isTimeLocked, isSpaceLocked]
+      properties:
+        id: { type: string, format: uuid }
+        activityId: { type: integer }
+        day: { type: string }
+        hour: { type: string }
+        room: { type: string, nullable: true }
+        realRooms:
+          type: array
+          items: { type: string }
+        building: { type: string, nullable: true }
+        subject: { type: string }
+        teachers:
+          type: array
+          items: { type: string }
+        students:
+          type: array
+          items: { type: string }
+        activityTags:
+          type: array
+          items: { type: string }
+        duration: { type: integer }
+        isTimeLocked: { type: boolean }
+        isSpaceLocked: { type: boolean }
+
+    JobAllocationsResponse:
+      type: object
+      required: [jobId, count, allocations]
+      properties:
+        jobId: { type: string, format: uuid }
+        count: { type: integer }
+        allocations:
+          type: array
+          items: { $ref: "#/components/schemas/JobAllocationDTO" }
 
     LatestTimetableResponse:
       type: object
@@ -2168,3 +2416,52 @@ components:
           type: object
           nullable: true
           additionalProperties: true
+
+    AuthUser:
+      type: object
+      required: [id, email, name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          type: string
+          enum: [ADMIN, SCHEDULER, VIEWER, STUDENT]
+
+    AuthUserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: "#/components/schemas/AuthUser"
+
+    RegisterRequest:
+      type: object
+      required: [email, name, password]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        password:
+          type: string
+          minLength: 8
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
