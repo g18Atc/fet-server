@@ -23,6 +23,13 @@ import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
 import { entitiesRouter } from './routes/entities';
 import { constraintsRouter } from './routes/constraints';
+import { authRouter } from './routes/auth';
+import {
+  authenticate,
+  authorize,
+  enforceProjectMembership,
+  Roles,
+} from './middleware/auth';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -206,6 +213,10 @@ app.get('/', (_req, res) => {
 // Mount modular routers
 app.use(healthRouter);
 app.use(fetCatalogRouter);
+app.use(authRouter);
+app.use(authenticate);
+app.use(enforceProjectMembership);
+
 app.use(projectsRouter);
 app.use(entitiesRouter);
 app.use(constraintsRouter);
@@ -246,6 +257,7 @@ app.post('/api/timetables/validate', (req, res) => {
 // 2. Structured JSON -> .fet XML -> BullMQ Job
 app.post(
   '/api/timetables/generate',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const parsed = TimetablePayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -755,6 +767,7 @@ async function insertLockConstraint(
 // 12. Lock solved placements into project constraints (mirrors FET Timetable -> Lock)
 app.post(
   '/api/jobs/:jobId/lock',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
     if (!jobId) return;
@@ -835,6 +848,7 @@ app.post(
 // 13. Unlock locked constraints generated from a job (mirrors FET Timetable -> Unlock)
 app.post(
   '/api/jobs/:jobId/unlock',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
     if (!jobId) return;
@@ -867,6 +881,7 @@ app.post(
 // 14. Delete a job record and its cached output
 app.delete(
   '/api/jobs/:jobId',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
   asyncHandler(async (req, res) => {
     const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
     if (!parsedId.success) {

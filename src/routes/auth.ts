@@ -6,7 +6,6 @@ import {
   createSession,
   createUser,
   destroySession,
-  getSession,
   COOKIE_NAME,
   SESSION_TTL_MS,
 } from '../services/authService';
@@ -94,8 +93,7 @@ authRouter.get(
   '/api/auth/session',
   authenticate,
   asyncHandler(async (_req: Request, res: Response) => {
-    const token = getTokenFromReq(_req);
-    const user = await getSession(token);
+    const user = _req.user;
     if (!user) {
       return res.status(401).json({ error: 'Unauthorized' });
     }

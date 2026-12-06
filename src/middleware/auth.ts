@@ -86,5 +86,5 @@ export async function enforceProjectMembership(
   next();
 }
 
-export { COOKIE_NAME };
+export { COOKIE_NAME, Roles };
 export type { AuthUser, Role };
