@@ -170,7 +170,7 @@ test('authService.authenticateUser verifies scrypt passwords and rejects inactiv
   const hash = await hashPassword('Password123!');
   setQueryHandler((sql, params) => {
     const text = sqlText(sql);
-    if (text.includes('SELECT id, email, name, role, is_active FROM users WHERE email = $1')) {
+    if (text.includes('FROM users WHERE email = $1')) {
       return { rows: [{ id: 'user-id', email: 'a@example.com', name: 'Alice', role: 'VIEWER', is_active: true, password_hash: hash }] };
     }
     return { rows: [] };
@@ -185,7 +185,7 @@ test('authService.authenticateUser verifies scrypt passwords and rejects inactiv
 
   setQueryHandler((sql, params) => {
     const text = sqlText(sql);
-    if (text.includes('SELECT id, email, name, role, is_active FROM users WHERE email = $1')) {
+    if (text.includes('FROM users WHERE email = $1')) {
       return { rows: [{ id: 'user-id', email: 'a@example.com', name: 'Alice', role: 'VIEWER', is_active: false, password_hash: hash }] };
     }
     return { rows: [] };
@@ -228,14 +228,20 @@ test('authService.createSession and getSession round-trip a hashed token', async
 });
 
 test('authService.destroySession deletes the hashed token', async () => {
-  setQueryHandler((sql) => {
+  let executedSql = '';
+  let executedParams = [];
+  setQueryHandler((sql, params) => {
     const text = sqlText(sql);
     if (text.includes('DELETE FROM sessions WHERE token_hash = $1')) {
+      executedSql = text;
+      executedParams = params;
       return { rowCount: 1 };
     }
     return { rows: [] };
   });
   await destroySession('some-token');
+  assert.match(executedSql, /DELETE FROM sessions WHERE token_hash = \$1/);
+  assert.equal(executedParams[0], sha256('some-token'));
 });
 
 test('POST /api/auth/register creates a user and issues a session cookie', async () => {
@@ -292,7 +298,7 @@ test('POST /api/auth/login issues a session cookie for valid credentials', async
   const hash = await hashPassword('Password123!');
   setQueryHandler((sql, params) => {
     const text = sqlText(sql);
-    if (text.includes('SELECT id, email, name, role, is_active FROM users WHERE email = $1')) {
+    if (text.includes('FROM users WHERE email = $1')) {
       return { rows: [{ id: 'user-id', email: 'a@example.com', name: 'Alice', role: 'VIEWER', is_active: true, password_hash: hash }] };
     }
     if (text.includes('INSERT INTO sessions')) {
@@ -314,7 +320,7 @@ test('POST /api/auth/login issues a session cookie for valid credentials', async
 test('POST /api/auth/login rejects invalid credentials', async () => {
   setQueryHandler((sql) => {
     const text = sqlText(sql);
-    if (text.includes('SELECT id, email, name, role, is_active FROM users WHERE email = $1')) {
+    if (text.includes('FROM users WHERE email = $1')) {
       return { rows: [] };
     }
     return { rows: [] };

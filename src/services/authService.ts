@@ -67,6 +67,7 @@ async function hashPassword(password: string): Promise<string> {
 }
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (typeof stored !== 'string') return false;
   const [salt, hash] = stored.split(':');
   if (!salt || !hash) return false;
   const derived = await scryptAsync(password, salt, SCRYPT_KEYLEN);
@@ -110,7 +111,7 @@ export async function authenticateUser(email: string, password: string): Promise
   if (!parsed.success) return null;
 
   const { rows } = await pool.query(
-    `SELECT id, email, name, role, is_active FROM users WHERE email = $1`,
+    `SELECT id, email, name, role, password_hash, is_active FROM users WHERE email = $1`,
     [email]
   );
   const row = rows[0];
