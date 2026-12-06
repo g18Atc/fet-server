@@ -1,7 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
-import { COOKIE_NAME } from '../services/authService';
-import { getSession } from '../services/authService';
-import { AuthUser, Role } from '../services/authService';
+import { pool } from '../config/db';
+import { resolveProject } from '../services/projectService';
+import {
+  COOKIE_NAME,
+  Roles,
+  getSession,
+  AuthUser,
+  Role,
+} from '../services/authService';
 
 declare module 'express' {
   interface Request {
@@ -54,6 +60,30 @@ export function authorize(...allowedRoles: Role[]) {
     }
     next();
   };
+}
+
+export async function enforceProjectMembership(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void | Response> {
+  if (!req.user) return next();
+  if (req.user.role === Roles.ADMIN) return next();
+
+  const projectId = req.params.projectId;
+  if (!projectId) return next();
+
+  const project = await resolveProject(projectId);
+  if (!project) return next();
+
+  const { rows } = await pool.query(
+    `SELECT id FROM project_memberships WHERE project_id = $1 AND user_id = $2`,
+    [project.id, req.user.id]
+  );
+  if (rows.length === 0) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
 }
 
 export { COOKIE_NAME };

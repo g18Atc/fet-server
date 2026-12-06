@@ -15,6 +15,7 @@ import {
   resolveProject,
   slugify,
 } from '../services/projectService.js';
+import { ensureProjectMembership, Roles } from '../services/authService';
 
 
 
@@ -138,6 +139,12 @@ projectsRouter.post(
        RETURNING *`,
       [id, finalSlug, parsed.data.name, parsed.data.mode, parsed.data.comments]
     );
+
+    if (req.user) {
+      await ensureProjectMembership(pool, id, req.user.id, Roles.ADMIN).catch(
+        (err) => console.error('Failed to seed project membership:', err.message)
+      );
+    }
 
     return res.status(201).json(mapProjectRow(rows[0]));
   })
