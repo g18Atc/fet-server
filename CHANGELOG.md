@@ -5,6 +5,11 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Added
+- **Cookie-Backed RBAC Authentication & Project Access Control (`src/routes/auth.ts`, `src/middleware/auth.ts`, `src/services/authService.ts`):**
+  - Added `users`, `sessions`, and `project_memberships` tables in `db/schema.sql` and `src/config/db.ts` (16 tables total).
+  - Added `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, and `POST /api/auth/logout` with scrypt password hashing and `httpOnly` `fet.session` cookies.
+  - Protected `/api/projects`, `/api/timetables`, `/api/jobs`, `/api/examples`, and `/api/debug` with `authenticate`, `enforceProjectMembership`, and `authorize(ADMIN, SCHEDULER)` on mutating/generating endpoints.
+  - Added `scripts/seedNeon.js` seeding RBAC test users and `seed-demo-project` memberships (documented in `docs/AUTH_TEST_CREDENTIALS.md`) and `tests/auth.test.js`.
 - **Collection Pagination & Search (`FET-109`):** Added optional `?limit=1..200&offset=&search=` query parameters with `pagination: { limit, offset, total }` response metadata across `GET /api/projects` and all 9 entity collections (`days`, `hours`, `buildings`, `rooms`, `subjects`, `activity-tags`, `teachers`, `students` preserving full `tree`, `activities`), while keeping unpaginated full-list behavior when no pagination parameter is passed.
 - **PostgreSQL JSONB `GIN` Indexes (`db/schema.sql`, `src/config/db.ts`):** Added 8 idempotent `USING GIN (... jsonb_path_ops)` indexes on `activities` (`teachers`, `students`, `activity_tags`), `teachers` (`qualified_subjects`), `rooms` (`sets_of_real_rooms`), and `timetable_allocations` (`teachers`, `students`, `activity_tags`).
 - **Cross-Platform Node.js FET Installer (`scripts/install-fet.js`, `scripts/install-fet.sh`):** Replaced shell-only archive installation logic with a cross-platform Node.js installer (`scripts/install-fet.sh` now delegates to `scripts/install-fet.js`).

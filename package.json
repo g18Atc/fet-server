@@ -8,7 +8,7 @@
     "install:fet": "node scripts/install-fet.js",
     "build": "npm run install:fet && tsc",
     "test": "tsc && node --test",
-    "seed:db": "tsc && node dist/scripts/seedNeon.js",
+    "seed:db": "tsc && node scripts/seedNeon.js",
     "start": "node dist/server.js"
   },
   "dependencies": {

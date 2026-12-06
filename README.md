@@ -8,6 +8,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 
 ## Key Capabilities
 
+- **Cookie-Backed RBAC & Project Access Control:** `POST /api/auth/{register,login,logout}` and `GET /api/auth/session` with `httpOnly` `fet.session` cookies, `ADMIN` / `SCHEDULER` / `VIEWER` / `STUDENT` roles, and `project_memberships` enforcement on protected routes.
 - **Full FET Desktop UI Parity via REST:** Multi-project workspaces (`projects`), ordered `days` & `hours`, `buildings`, real & virtual `rooms`, `subjects`, `activity-tags`, `teachers` (with `qualifiedSubjects` & `targetNumberOfHours`), 3-level student hierarchy (`YEAR -> GROUP -> SUBGROUP`), single & split `activities`, and lossless CRUD for **all 150+ FET time & space constraints**.
 - **Normalized DTOs, Pagination & Indexed Queries (FET-109):** Consistent camelCase DTOs (`id` + `projectId`) across `GET`/`POST`/`PATCH`, optional `?limit=1..200&offset=&search=` pagination (preserving full unpaginated lists by default and returning complete student `tree`), single-query SQL `COUNT(*)` on `GET /api/projects/:projectId`, and 8 PostgreSQL `GIN (jsonb_path_ops)` indexes.
 - **Bidirectional `.fet` XML & CSV Interop:** Import existing `.fet` desktop files directly into Neon DB (`POST /api/projects/import-fet`), import/export CSV (`File → Import/Export CSV`), and compile Neon DB state back into downloadable FET 7.14.0 `.fet` XML.
@@ -24,6 +25,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
 - **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)
 - **Future Improvements Roadmap:** [future.md](future.md)
+- **Auth & RBAC Test Credentials:** [docs/AUTH_TEST_CREDENTIALS.md](docs/AUTH_TEST_CREDENTIALS.md)
 - **Database DDL:** [db/schema.sql](db/schema.sql)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
@@ -38,6 +40,8 @@ REDIS_URL=https://<host>.upstash.io
 REDIS_TOKEN=<upstash-token>
 # Alternatively: REDIS_URL=rediss://default:<token>@<host>.upstash.io:6379
 CORS_ORIGINS=https://your-frontend.example.com,http://localhost:5173
+AUTH_COOKIE_NAME=fet.session
+SESSION_TTL_MS=86400000
 PORT=3000
 ```
 
@@ -72,6 +76,7 @@ The FET installer uses Node.js on Windows and Linux. The official solver bundle 
 ## Endpoint Groups Summary
 
 - **Health & Catalog:** `GET /`, `GET /health`, `GET /health/ready`, `GET /api/fet/catalog`
+- **Auth & RBAC (Cookie `fet.session`):** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout`
 - **Projects & Files:** `GET/POST /api/projects` (optional `?limit=&offset=&search=`), `POST /api/projects/import-fet`, `GET/PATCH/DELETE /api/projects/:projectId`, `/export/fet`, `/export/json`, `/export/csv/:entity`, `/import/csv/:entity`, `/statistics`, `/generate`, `/jobs`, `/timetable/latest`
 - **FET Data CRUD:** `/api/projects/:projectId/{days,hours,buildings,rooms,subjects,activity-tags,teachers,students,activities}` (all `GET` collections support optional `?limit=&offset=&search=`)
 - **Constraints CRUD:** `GET/POST/PATCH/DELETE /api/projects/:projectId/constraints`
