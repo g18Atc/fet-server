@@ -2,10 +2,8 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
 const http = require('node:http');
 const Module = require('node:module');
-const path = require('node:path');
 const test = require('node:test');
 
 const { pool } = require('../dist/config/db');
@@ -95,21 +93,34 @@ test.after(async () => {
   await pool.end();
 });
 
-test('FET-112: versioned SQL migration files exist and define tenant schema', () => {
-  const m1 = fs.readFileSync(
-    path.resolve(__dirname, '../migrations/1700000000001_initial_schema.sql'),
-    'utf8'
-  );
-  const m2 = fs.readFileSync(
-    path.resolve(__dirname, '../migrations/1700000000002_organizations_and_tenants.sql'),
-    'utf8'
-  );
+test('FET-112: versioned node-pg-migrate migrations define tenant schema', () => {
+  const m1 = require('../migrations/1700000000001_initial_schema.js');
+  const m2 = require('../migrations/1700000000002_organizations_and_tenants.js');
 
-  assert.match(m1, /CREATE TABLE IF NOT EXISTS projects/i);
-  assert.match(m2, /CREATE TABLE IF NOT EXISTS organizations/i);
-  assert.match(m2, /CREATE TABLE IF NOT EXISTS organization_members/i);
-  assert.match(m2, /ADMIN.*SCHEDULER.*VIEWER/);
-  assert.match(m2, /ADD COLUMN IF NOT EXISTS organization_id/i);
+  assert.equal(typeof m1.up, 'function');
+  assert.equal(typeof m2.up, 'function');
+
+  const sqlCalls = [];
+  m1.up({ sql: (text) => sqlCalls.push(text) });
+  assert.equal(sqlCalls.length, 1);
+  assert.match(sqlCalls[0], /CREATE TABLE IF NOT EXISTS projects/i);
+
+  const tables = [];
+  const addedColumns = [];
+  const indexes = [];
+  m2.up({
+    func: (expr) => expr,
+    createTable: (name, cols) => tables.push({ name, cols }),
+    addColumns: (table, cols) => addedColumns.push({ table, cols }),
+    createIndex: (table, col) => indexes.push({ table, col }),
+  });
+
+  assert.ok(tables.some((t) => t.name === 'organizations'));
+  const orgMembers = tables.find((t) => t.name === 'organization_members');
+  assert.ok(orgMembers);
+  assert.match(orgMembers.cols.role.check, /ADMIN.*SCHEDULER.*VIEWER/);
+  assert.ok(addedColumns.some((c) => c.table === 'projects' && c.cols.organization_id));
+  assert.equal(indexes.length, 3);
 });
 
 test('FET-112: helmet headers applied and x-powered-by suppressed on /health', async () => {
