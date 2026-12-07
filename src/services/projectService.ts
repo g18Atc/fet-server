@@ -68,6 +68,7 @@ export function mapProjectRow(r: {
   fet_version: string;
   comments: string;
   source: string;
+  organization_id?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }) {
@@ -79,25 +80,45 @@ export function mapProjectRow(r: {
     fetVersion: r.fet_version,
     comments: r.comments,
     source: r.source,
+    ...(r.organization_id ? { organizationId: r.organization_id } : {}),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
 }
 
 export async function listProjects(options?: {
-  limit: number;
-  offset: number;
+  limit?: number;
+  offset?: number;
   search?: string;
+  organizationId?: string | null;
 }) {
   const search = options?.search ? `%${options.search}%` : null;
-  const countResult = options
-    ? await pool.query(
-        `SELECT COUNT(*)::int AS total
-         FROM projects p
-         WHERE $1::text IS NULL OR p.name ILIKE $1 OR p.slug ILIKE $1`,
-        [search]
-      )
+  const orgId = options?.organizationId ?? null;
+  const hasPagination = options?.limit !== undefined || options?.offset !== undefined || search !== null;
+  const whereClauses: string[] = [];
+  const countParams: unknown[] = [];
+
+  if (search !== null || hasPagination) {
+    countParams.push(search);
+    whereClauses.push(`($${countParams.length}::text IS NULL OR p.name ILIKE $${countParams.length} OR p.slug ILIKE $${countParams.length})`);
+  }
+  if (orgId) {
+    countParams.push(orgId);
+    whereClauses.push(`p.organization_id = $${countParams.length}`);
+  }
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+  const countResult = hasPagination
+    ? await pool.query(`SELECT COUNT(*)::int AS total FROM projects p ${whereSql}`, countParams)
     : null;
+
+  const listParams = [...countParams];
+  let limitClause = '';
+  if (hasPagination) {
+    listParams.push(options?.limit ?? 50, options?.offset ?? 0);
+    limitClause = `LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`;
+  }
+
   const { rows } = await pool.query(
     `
     SELECT
@@ -115,11 +136,11 @@ export async function listProjects(options?: {
       (SELECT COUNT(*)::int FROM constraints c WHERE c.project_id = p.id AND c.category = 'SPACE') AS space_constraints_count,
       (SELECT COUNT(*)::int FROM timetable_jobs j WHERE j.project_id = p.id) AS jobs_count
     FROM projects p
-    ${options ? 'WHERE $1::text IS NULL OR p.name ILIKE $1 OR p.slug ILIKE $1' : ''}
+    ${whereSql}
     ORDER BY p.created_at DESC
-    ${options ? 'LIMIT $2 OFFSET $3' : ''}
+    ${limitClause}
   `,
-    options ? [search, options.limit, options.offset] : []
+    listParams
   );
 
   return {
@@ -154,6 +175,7 @@ export async function ingestFetXmlToDb(params: {
   name?: string;
   source?: string;
   overwriteBySlug?: boolean;
+  organizationId?: string | null;
 }) {
   const imported = parseFetInputXml(params.fetXml);
   const projectName = params.name || imported.institutionName || 'Untitled FET Institution';
@@ -194,8 +216,8 @@ export async function ingestFetXmlToDb(params: {
       } else {
         finalSlug = `${baseSlug}-${randomUUID().slice(0, 6)}`;
         await client.query(
-          `INSERT INTO projects (id, slug, name, mode, fet_version, comments, source)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          `INSERT INTO projects (id, slug, name, mode, fet_version, comments, source, organization_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             projectId,
             finalSlug,
@@ -204,13 +226,14 @@ export async function ingestFetXmlToDb(params: {
             imported.version || '7.14.0',
             imported.comments || '',
             params.source || 'fet-import',
+            params.organizationId ?? null,
           ]
         );
       }
     } else {
       await client.query(
-        `INSERT INTO projects (id, slug, name, mode, fet_version, comments, source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        `INSERT INTO projects (id, slug, name, mode, fet_version, comments, source, organization_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           projectId,
           finalSlug,
@@ -219,6 +242,7 @@ export async function ingestFetXmlToDb(params: {
           imported.version || '7.14.0',
           imported.comments || '',
           params.source || 'fet-import',
+          params.organizationId ?? null,
         ]
       );
     }
@@ -524,6 +548,7 @@ export async function ingestPayloadJsonToDb(params: {
   slug?: string;
   source?: string;
   overwriteBySlug?: boolean;
+  organizationId?: string | null;
 }) {
   const fetXml = buildFetXml(params.payload);
   return ingestFetXmlToDb({
@@ -532,6 +557,7 @@ export async function ingestPayloadJsonToDb(params: {
     name: params.payload.institutionName,
     source: params.source ?? 'json-api',
     overwriteBySlug: params.overwriteBySlug,
+    organizationId: params.organizationId ?? null,
   });
 }
 

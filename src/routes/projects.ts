@@ -17,6 +17,8 @@ import {
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
 import { authorize } from '../middleware/auth';
+import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLimit';
+import { rejectUnsafeXmlBody } from '../xml/xmlSecurity';
 
 
 
@@ -71,7 +73,15 @@ projectsRouter.get(
       offset: parsed.data.offset ?? 0,
       search: parsed.data.search,
     };
-    const result = await listProjects(paginationEnabled ? pagination : undefined);
+    const organizationId = req.user?.organizationId ?? undefined;
+    const result = await listProjects(
+      paginationEnabled || organizationId
+        ? {
+            ...(paginationEnabled ? pagination : {}),
+            ...(organizationId ? { organizationId } : {}),
+          }
+        : undefined
+    );
 
     return res.json({
       count: result.total,
@@ -106,6 +116,7 @@ projectsRouter.post(
         slug,
         source: 'api-json',
         overwriteBySlug: overwrite,
+        organizationId: req.user?.organizationId ?? null,
       });
 
       const { rows: projectRows } = await pool.query(
@@ -135,10 +146,17 @@ projectsRouter.post(
     const finalSlug = existing.rows.length > 0 ? `${baseSlug}-${id.slice(0, 6)}` : baseSlug;
 
     const { rows } = await pool.query(
-      `INSERT INTO projects (id, slug, name, mode, comments, source)
-       VALUES ($1, $2, $3, $4, $5, 'api-empty')
+      `INSERT INTO projects (id, slug, name, mode, comments, source, organization_id)
+       VALUES ($1, $2, $3, $4, $5, 'api-empty', $6)
        RETURNING *`,
-      [id, finalSlug, parsed.data.name, parsed.data.mode, parsed.data.comments]
+      [
+        id,
+        finalSlug,
+        parsed.data.name,
+        parsed.data.mode,
+        parsed.data.comments,
+        req.user?.organizationId ?? null,
+      ]
     );
 
     if (req.user) {
@@ -159,6 +177,9 @@ projectsRouter.post(
 // Ingest / import any raw .fet XML file directly into Neon DB
 projectsRouter.post(
   '/api/projects/import-fet',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  importFetRateLimiter,
+  rejectUnsafeXmlBody,
   asyncHandler(async (req, res) => {
     const rawXml = typeof req.body === 'string' ? req.body : req.body?.xml;
     if (typeof rawXml !== 'string' || !rawXml.includes('<fet')) {
@@ -180,6 +201,7 @@ projectsRouter.post(
         name,
         source: 'fet-xml-import',
         overwriteBySlug,
+        organizationId: req.user?.organizationId ?? null,
       });
 
       const { rows: projectRows } = await pool.query(
@@ -215,6 +237,7 @@ projectsRouter.get(
          p.fet_version,
          p.comments,
          p.source,
+         p.organization_id,
          p.created_at,
          p.updated_at,
 
@@ -295,6 +318,7 @@ projectsRouter.get(
       fetVersion: row.fet_version,
       comments: row.comments,
       source: row.source,
+      organizationId: row.organization_id ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       counts: {
@@ -445,6 +469,8 @@ projectsRouter.get(
 // Generate Single or Multiple timetable variants directly from Neon DB state
 projectsRouter.post(
   '/api/projects/:projectId/generate',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  generateRateLimiter,
   asyncHandler(async (req, res) => {
     const project = await resolveProject(req.params.projectId);
     if (!project) return res.status(404).json({ error: 'Project not found' });
