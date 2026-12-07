@@ -2,8 +2,10 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const http = require('node:http');
 const Module = require('node:module');
+const path = require('node:path');
 const test = require('node:test');
 
 const { pool } = require('../dist/config/db');
@@ -413,4 +415,32 @@ test('FET-112: rate limiter throttles with 429 in both in-memory and Redis modes
   assert.equal(redisLimited.statusCode, 429);
   assert.ok(Number(redisLimited.headers['Retry-After']) >= 1);
   redisMockReady = false;
+});
+
+test('CORS allows credentials for assigned Workers frontend URLs and rejects untrusted origins', async () => {
+  const allowedOrigins = [
+    'https://fet-frontend.ronaldgossoservices.workers.dev',
+    'https://fet-frontend-dev.ronaldgossoservices.workers.dev',
+  ];
+
+  for (const origin of allowedOrigins) {
+    const res = await fetch(`${baseUrl}/health`, { headers: { Origin: origin } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), origin);
+    assert.equal(res.headers.get('access-control-allow-credentials'), 'true');
+  }
+
+  const denied = await fetch(`${baseUrl}/health`, {
+    headers: { Origin: 'https://untrusted.example.invalid' },
+  });
+  assert.equal(denied.headers.get('access-control-allow-origin'), null);
+});
+
+test('Caddyfile routes SSE stream, API endpoints, and both Workers frontend URLs', () => {
+  const caddyfile = fs.readFileSync(path.resolve(__dirname, '../Caddyfile'), 'utf8');
+  assert.match(caddyfile, /\/api\/jobs\/\*\/stream/);
+  assert.match(caddyfile, /flush_interval -1/);
+  assert.match(caddyfile, /path \/api\/\* \/health \/health\/\*/);
+  assert.match(caddyfile, /https:\/\/fet-frontend\.ronaldgossoservices\.workers\.dev/);
+  assert.match(caddyfile, /https:\/\/fet-frontend-dev\.ronaldgossoservices\.workers\.dev/);
 });

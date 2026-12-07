@@ -45,12 +45,15 @@ import {
 
 export const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 const DEFAULT_CORS_ORIGINS = [
   'http://localhost:3000',
   'http://localhost:5173',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5173',
+  'https://fet-frontend-dev.ronaldgossoservices.workers.dev',
+  'https://fet-frontend.ronaldgossoservices.workers.dev',
 ];
 
 function parseAllowedCorsOrigins(raw?: string): string[] {
@@ -73,8 +76,10 @@ function parseAllowedCorsOrigins(raw?: string): string[] {
 
 const corsOptions: cors.CorsOptions = {
   origin: parseAllowedCorsOrigins(process.env.CORS_ORIGINS),
+  credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'],
 };
 
 app.use(helmet());

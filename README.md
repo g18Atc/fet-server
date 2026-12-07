@@ -39,10 +39,37 @@ DATABASE_URL=postgresql://<user>:<password>@<host>.neon.tech/<db>?sslmode=requir
 REDIS_URL=https://<host>.upstash.io
 REDIS_TOKEN=<upstash-token>
 # Alternatively: REDIS_URL=rediss://default:<token>@<host>.upstash.io:6379
-CORS_ORIGINS=https://your-frontend.example.com,http://localhost:5173
+JWT_SECRET=<64-byte-hex-secret>
+CORS_ORIGINS=https://fet-frontend.ronaldgossoservices.workers.dev,https://fet-frontend-dev.ronaldgossoservices.workers.dev,http://localhost:5173
 AUTH_COOKIE_NAME=fet.session
+AUTH_COOKIE_SAMESITE=none
 SESSION_TTL_MS=86400000
 PORT=3000
+```
+
+### Infisical & Render Sync
+
+Project secrets (`JWT_SECRET`, `CORS_ORIGINS`, `AUTH_COOKIE_SAMESITE`, `DATABASE_URL`, `REDIS_URL`, `REDIS_TOKEN`) are managed in Infisical (`dev` and `prod` environments) via `.infisical.json`:
+
+```bash
+infisical run --env=dev -- npm start
+```
+
+Set a persistent `JWT_SECRET` in Render environment variables so JWT access and refresh tokens remain valid across restarts. In cross-origin deployments without a reverse proxy, keep `AUTH_COOKIE_SAMESITE=none` and include both frontend URLs in `CORS_ORIGINS`:
+
+- **Preview (`develop`):** `https://fet-frontend-dev.ronaldgossoservices.workers.dev`
+- **Production (`main`):** `https://fet-frontend.ronaldgossoservices.workers.dev`
+
+### Caddy Reverse Proxy (Optional Same-Origin Deployment)
+
+Use [Caddyfile](Caddyfile) to terminate HTTPS and serve both `/api/*` (with unbuffered SSE streaming for `/api/jobs/*/stream`) and the Cloudflare Workers frontend under one origin:
+
+```bash
+# Production frontend upstream (default)
+CADDY_SITE_ADDRESS=app.example.com caddy run --config Caddyfile
+
+# Preview frontend upstream on localhost:8080
+CADDY_SITE_ADDRESS=:8080 FET_FRONTEND_UPSTREAM=https://fet-frontend-dev.ronaldgossoservices.workers.dev caddy run --config Caddyfile
 ```
 
 ### Scripts
