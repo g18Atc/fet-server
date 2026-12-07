@@ -36,18 +36,37 @@ const RefreshSchema = z.object({
   refreshToken: z.string().min(1).optional(),
 });
 
+type CookieSameSite = 'lax' | 'strict' | 'none';
+
+function resolveCookieOptions(): {
+  httpOnly: true;
+  sameSite: CookieSameSite;
+  secure: boolean;
+  path: string;
+} {
+  const raw = process.env.AUTH_COOKIE_SAMESITE?.trim().toLowerCase();
+  const isProd = process.env.NODE_ENV === 'production';
+  let sameSite: CookieSameSite = isProd ? 'none' : 'lax';
+  if (raw === 'none' || raw === 'lax' || raw === 'strict') {
+    sameSite = raw;
+  }
+  return {
+    httpOnly: true,
+    sameSite,
+    secure: sameSite === 'none' || isProd,
+    path: '/',
+  };
+}
+
 function setSessionCookie(res: Response, token: string): void {
   res.cookie(COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
+    ...resolveCookieOptions(),
     maxAge: SESSION_TTL_MS,
   });
 }
 
 function clearSessionCookie(res: Response): void {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
+  res.clearCookie(COOKIE_NAME, resolveCookieOptions());
 }
 
 function getTokenFromReq(req: Request): string | undefined {

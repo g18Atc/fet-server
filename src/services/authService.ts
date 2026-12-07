@@ -28,9 +28,19 @@ const PASSWORD_MIN_LENGTH = 8;
 const SCRYPT_KEYLEN = 64;
 
 const EPHEMERAL_DEV_SECRET = randomBytes(32).toString('hex');
+let warnedMissingJwtSecret = false;
 
 function getJwtSecret(): string {
-  return process.env.JWT_SECRET?.trim() || EPHEMERAL_DEV_SECRET;
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured) return configured;
+
+  if (process.env.NODE_ENV === 'production' && !warnedMissingJwtSecret) {
+    warnedMissingJwtSecret = true;
+    console.warn(
+      '[auth] JWT_SECRET is not set in production; using an ephemeral secret (tokens will invalidate on restart).'
+    );
+  }
+  return EPHEMERAL_DEV_SECRET;
 }
 
 export const Roles = {
