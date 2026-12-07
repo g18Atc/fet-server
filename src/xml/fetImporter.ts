@@ -1,4 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
+import { assertSafeXmlPayload } from './xmlSecurity';
 
 const importerParser = new XMLParser({
   ignoreAttributes: false,
@@ -179,6 +180,7 @@ function extractConstraints(
 }
 
 export function parseFetInputXml(xmlContent: string): ImportedFetDocument {
+  assertSafeXmlPayload(xmlContent);
   const parsed = importerParser.parse(xmlContent);
   const fet = parsed?.fet;
   if (!fet || typeof fet !== 'object') {

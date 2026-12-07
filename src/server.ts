@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as os from 'os';
@@ -30,6 +31,8 @@ import {
   enforceProjectMembership,
   Roles,
 } from './middleware/auth';
+import { generateRateLimiter, importFetRateLimiter } from './middleware/rateLimit';
+import { rejectUnsafeXmlBody } from './xml/xmlSecurity';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -74,6 +77,7 @@ const corsOptions: cors.CorsOptions = {
   allowedHeaders: ['Content-Type', 'Authorization'],
 };
 
+app.use(helmet());
 app.use(cors(corsOptions));
 
 // Normalize accidental double slashes from client baseUrl trailing slashes
@@ -212,11 +216,11 @@ app.get('/', (_req, res) => {
 
 // Mount modular routers
 app.use(healthRouter);
-app.use(fetCatalogRouter);
 app.use(authRouter);
 app.use(authenticate);
 app.use(enforceProjectMembership);
 
+app.use(fetCatalogRouter);
 app.use(projectsRouter);
 app.use(entitiesRouter);
 app.use(constraintsRouter);
@@ -258,6 +262,7 @@ app.post('/api/timetables/validate', (req, res) => {
 app.post(
   '/api/timetables/generate',
   authorize(Roles.ADMIN, Roles.SCHEDULER),
+  generateRateLimiter,
   asyncHandler(async (req, res) => {
     const parsed = TimetablePayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -283,7 +288,12 @@ app.post(
 );
 
 // 3. Reverse-engineer any .fet XML file into structured JSON entities, constraints & stats
-app.post('/api/timetables/import-fet', (req, res) => {
+app.post(
+  '/api/timetables/import-fet',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  importFetRateLimiter,
+  rejectUnsafeXmlBody,
+  (req, res) => {
   const rawXml = typeof req.body === 'string' ? req.body : req.body?.xml;
   if (typeof rawXml !== 'string' || !rawXml.includes('<fet')) {
     return res.status(400).json({ error: 'Provide raw .fet XML in request body' });
@@ -295,11 +305,15 @@ app.post('/api/timetables/import-fet', (req, res) => {
   } catch (err: any) {
     return res.status(400).json({ error: err.message || 'Failed to parse .fet XML' });
   }
-});
+  }
+);
 
 // 4. Direct Raw .fet XML Test Endpoint
 app.post(
   '/api/debug/raw-xml',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  importFetRateLimiter,
+  rejectUnsafeXmlBody,
   asyncHandler(async (req, res) => {
     const rawXml = typeof req.body === 'string' ? req.body : req.body?.xml;
     if (typeof rawXml !== 'string' || !rawXml.includes('<fet')) {
@@ -389,6 +403,8 @@ app.get(
 // 7. Run a built-in example dataset through fet-cl
 app.post(
   '/api/examples/:exampleId/run',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  generateRateLimiter,
   asyncHandler(async (req, res) => {
     const entry = EXAMPLES_REGISTRY.find((e) => e.id === req.params.exampleId);
     if (!entry) {
