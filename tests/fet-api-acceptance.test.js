@@ -65,6 +65,16 @@ const {
   reconcileOrphanedRunningJobs,
 } = require('../dist/worker/jobRecovery');
 const { app: apiApp } = require('../dist/server');
+const { signAccessToken, Roles } = require('../dist/services/authService');
+
+const adminBearerHeader = {
+  Authorization: `Bearer ${signAccessToken({
+    id: '00000000-0000-4000-8000-000000000001',
+    email: 'admin@test.local',
+    name: 'Test Admin',
+    role: Roles.ADMIN,
+  })}`,
+};
 
 const projectId = '10000000-0000-4000-8000-000000000001';
 const yearId = '20000000-0000-4000-8000-000000000001';
@@ -616,7 +626,9 @@ test('normalized allocation API exposes persisted realRooms', async () => {
     };
   };
 
-  const response = await fetch(`${baseUrl}/api/jobs/${jobId}/allocations`);
+  const response = await fetch(`${baseUrl}/api/jobs/${jobId}/allocations`, {
+    headers: adminBearerHeader,
+  });
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.deepEqual(body.allocations[0].realRooms, ['Lab A', 'Lab B']);
@@ -791,6 +803,7 @@ test('job cancellation terminates the child and removes its work directory', asy
   const started = Date.now();
   const response = await fetch(`${baseUrl}/api/jobs/${jobId}/cancel`, {
     method: 'POST',
+    headers: adminBearerHeader,
   });
   const elapsedMs = Date.now() - started;
 
@@ -817,6 +830,7 @@ test('job cancellation marks queued database-only jobs CANCELLED', async () => {
 
   const response = await fetch(`${baseUrl}/api/jobs/${jobId}/cancel`, {
     method: 'POST',
+    headers: adminBearerHeader,
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { jobId, status: 'CANCELLED' });

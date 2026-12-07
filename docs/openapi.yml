@@ -19,7 +19,7 @@ tags:
   - name: Health & Catalog
     description: Service directory, liveness/readiness probes, and FET 7.14.0 engine catalog
   - name: Auth
-    description: Cookie-backed RBAC authentication (register, login, session, logout)
+    description: JWT Bearer and cookie-backed RBAC authentication (register, login, refresh, me, session, logout)
   - name: Projects
     description: Persistent Neon DB timetable workspaces, import/export (.fet/JSON/CSV), statistics, and solve triggers
   - name: FET Data CRUD
@@ -122,12 +122,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many registration requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/auth/login:
     post:
       tags: [Auth]
       operationId: loginUser
-      summary: Authenticate with email & password (sets httpOnly fet.session cookie)
+      summary: Authenticate with email & password (issues JWT pair and httpOnly fet.session cookie)
       requestBody:
         required: true
         content:
@@ -136,7 +142,7 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
       responses:
         "200":
-          description: Authenticated user & session cookie issued
+          description: Authenticated user, JWT pair, and session cookie issued
           content:
             application/json:
               schema:
@@ -147,13 +153,70 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many login attempts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshAuthTokens
+      summary: Refresh JWT access and refresh token pair (or exchange active session cookie)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: Fresh JWT access/refresh tokens and rotated session cookie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get current authenticated user profile from JWT Bearer or session cookie
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/auth/session:
     get:
       tags: [Auth]
       operationId: getAuthSession
-      summary: Get current authenticated user from fet.session cookie
+      summary: Get current authenticated user from JWT Bearer or fet.session cookie
       security:
+        - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
@@ -175,6 +238,7 @@ paths:
       operationId: logoutUser
       summary: Destroy active session and clear fet.session cookie
       security:
+        - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
@@ -286,7 +350,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectImportResponse"
         "400":
-          description: Invalid .fet XML
+          description: Invalid or unsafe .fet XML (including DOCTYPE/XXE payloads)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many XML import requests
           content:
             application/json:
               schema:
@@ -509,6 +579,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenerateProjectResponse"
+        "429":
+          description: Too many solver generation requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Redis queue unavailable
           content:
@@ -1425,6 +1501,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+        "429":
+          description: Too many generation requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/timetables/import-fet:
     post:
@@ -1444,6 +1526,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+        "400":
+          description: Invalid or unsafe XML (including DOCTYPE/XXE payloads)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many XML import requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/debug/raw-xml:
     post:
@@ -1725,6 +1819,11 @@ paths:
 
 components:
   securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token issued by POST /api/auth/login, /api/auth/register, or /api/auth/refresh
     cookieAuth:
       type: apiKey
       in: cookie
@@ -1810,6 +1909,10 @@ components:
           type: string
         source:
           type: string
+        organizationId:
+          type: string
+          format: uuid
+          nullable: true
         createdAt:
           type: string
           format: date-time
@@ -2429,25 +2532,41 @@ components:
           format: email
         name:
           type: string
+        fullName:
+          type: string
         role:
           type: string
           enum: [ADMIN, SCHEDULER, VIEWER, STUDENT]
+        organizationId:
+          type: string
+          format: uuid
+          nullable: true
 
     AuthUserResponse:
       type: object
       required: [user]
       properties:
+        authenticated:
+          type: boolean
         user:
           $ref: "#/components/schemas/AuthUser"
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
 
     RegisterRequest:
       type: object
-      required: [email, name, password]
+      required: [email, password]
       properties:
         email:
           type: string
           format: email
         name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        fullName:
           type: string
           minLength: 1
           maxLength: 255

@@ -1,0 +1,45 @@
+# Caddy Reverse Proxy for FET Timetable Platform
+#
+# Provides same-origin routing for the static Cloudflare Workers frontend and
+# the Express + BullMQ backend API, automatic TLS when CADDY_SITE_ADDRESS is set
+# to a domain name, and unbuffered SSE streaming for live solver progress.
+#
+# Assigned frontend origins:
+#   - Preview (develop): https://fet-frontend-dev.ronaldgossoservices.workers.dev
+#   - Production (main): https://fet-frontend.ronaldgossoservices.workers.dev
+#
+# Example usage:
+#   CADDY_SITE_ADDRESS=fet.example.com FET_FRONTEND_UPSTREAM=https://fet-frontend.ronaldgossoservices.workers.dev caddy run --config Caddyfile
+#   CADDY_SITE_ADDRESS=:8080 FET_FRONTEND_UPSTREAM=https://fet-frontend-dev.ronaldgossoservices.workers.dev caddy run --config Caddyfile
+
+{$CADDY_SITE_ADDRESS::8080} {
+	encode gzip zstd
+
+	@sseStream path /api/jobs/*/stream
+	handle @sseStream {
+		reverse_proxy {$FET_BACKEND_UPSTREAM:127.0.0.1:3000} {
+			flush_interval -1
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	@apiAndHealth {
+		path /api/* /health /health/*
+	}
+	handle @apiAndHealth {
+		reverse_proxy {$FET_BACKEND_UPSTREAM:127.0.0.1:3000} {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Proxy UI traffic to Cloudflare Workers frontend (override via FET_FRONTEND_UPSTREAM for preview)
+	handle {
+		reverse_proxy {$FET_FRONTEND_UPSTREAM:https://fet-frontend.ronaldgossoservices.workers.dev} {
+			header_up Host {upstream_hostport}
+		}
+	}
+}

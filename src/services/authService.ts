@@ -1,5 +1,6 @@
 import { PoolClient } from 'pg';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'crypto';
+import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { pool } from '../config/db';
 
@@ -21,8 +22,26 @@ const scryptAsync = (password: string, salt: string, keylen: number): Promise<Bu
 
 const COOKIE_NAME = process.env.AUTH_COOKIE_NAME ?? 'fet.session';
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS ?? 86_400_000);
+const ACCESS_TOKEN_TTL_SECONDS = Number(process.env.JWT_ACCESS_TTL_SECONDS ?? 900);
+const REFRESH_TOKEN_TTL_SECONDS = Number(process.env.JWT_REFRESH_TTL_SECONDS ?? 604_800);
 const PASSWORD_MIN_LENGTH = 8;
 const SCRYPT_KEYLEN = 64;
+
+const EPHEMERAL_DEV_SECRET = randomBytes(32).toString('hex');
+let warnedMissingJwtSecret = false;
+
+function getJwtSecret(): string {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured) return configured;
+
+  if (process.env.NODE_ENV === 'production' && !warnedMissingJwtSecret) {
+    warnedMissingJwtSecret = true;
+    console.warn(
+      '[auth] JWT_SECRET is not set in production; using an ephemeral secret (tokens will invalidate on restart).'
+    );
+  }
+  return EPHEMERAL_DEV_SECRET;
+}
 
 export const Roles = {
   ADMIN: 'ADMIN',
@@ -37,7 +56,19 @@ export interface AuthUser {
   id: string;
   email: string;
   name: string;
+  fullName: string;
   role: Role;
+  organizationId: string | null;
+}
+
+export interface JwtClaims {
+  sub: string;
+  email: string;
+  name: string;
+  role: Role;
+  organizationId: string | null;
+  tokenType: 'access' | 'refresh';
+  sessionId?: string;
 }
 
 const RegisterSchema = z.object({
@@ -51,12 +82,20 @@ const LoginSchema = z.object({
   password: z.string().min(1),
 });
 
-function mapUserRow(row: { id: string; email: string; name: string; role: string }): AuthUser {
+function mapUserRow(row: {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  organization_id?: string | null;
+}): AuthUser {
   return {
     id: row.id,
     email: row.email,
     name: row.name,
+    fullName: row.name,
     role: row.role as Role,
+    organizationId: row.organization_id ?? null,
   };
 }
 
@@ -76,12 +115,124 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
   return timingSafeEqual(expected, derived);
 }
 
+export async function resolveUserOrganizationId(userId: string): Promise<string | null> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT organization_id FROM organization_members WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1`,
+      [userId]
+    );
+    return (rows[0]?.organization_id as string | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureDefaultOrganization(
+  userId: string,
+  role: Role = Roles.VIEWER,
+  orgName = 'Default Institution'
+): Promise<string | null> {
+  const existingOrgId = await resolveUserOrganizationId(userId);
+  if (existingOrgId) return existingOrgId;
+
+  const orgId = generateUuid();
+  const orgRole = role === Roles.STUDENT ? Roles.VIEWER : role;
+  const slug = `org-${orgId.slice(0, 8)}`;
+
+  try {
+    await pool.query(
+      `INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)`,
+      [orgId, slug, orgName]
+    );
+    await pool.query(
+      `INSERT INTO organization_members (id, organization_id, user_id, role)
+       VALUES ($1, $2, $3, $4)`,
+      [generateUuid(), orgId, userId, orgRole]
+    );
+    return orgId;
+  } catch {
+    return null;
+  }
+}
+
+export function signAccessToken(user: AuthUser): string {
+  const payload: JwtClaims = {
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    organizationId: user.organizationId ?? null,
+    tokenType: 'access',
+  };
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: ACCESS_TOKEN_TTL_SECONDS });
+}
+
+export function signRefreshToken(user: AuthUser, sessionId?: string): string {
+  const payload: JwtClaims = {
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    organizationId: user.organizationId ?? null,
+    tokenType: 'refresh',
+    ...(sessionId ? { sessionId } : {}),
+  };
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: REFRESH_TOKEN_TTL_SECONDS });
+}
+
+function verifyTokenWithType(
+  token: string,
+  expectedType: 'access' | 'refresh'
+): (AuthUser & { sessionId?: string }) | null {
+  try {
+    const decoded = jwt.verify(token, getJwtSecret()) as Partial<JwtClaims>;
+    if (decoded.tokenType !== expectedType || !decoded.sub || !decoded.email || !decoded.role) {
+      return null;
+    }
+    const name = typeof decoded.name === 'string' ? decoded.name : decoded.email;
+    return {
+      id: decoded.sub,
+      email: decoded.email,
+      name,
+      fullName: name,
+      role: decoded.role,
+      organizationId: decoded.organizationId ?? null,
+      sessionId: decoded.sessionId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function verifyAccessToken(token: string): AuthUser | null {
+  const verified = verifyTokenWithType(token, 'access');
+  if (!verified) return null;
+  const { sessionId: _sessionId, ...user } = verified;
+  return user;
+}
+
+export function verifyRefreshToken(token: string): (AuthUser & { sessionId?: string }) | null {
+  return verifyTokenWithType(token, 'refresh');
+}
+
+export function issueTokenPair(user: AuthUser, sessionId?: string) {
+  return {
+    accessToken: signAccessToken(user),
+    refreshToken: signRefreshToken(user, sessionId),
+  };
+}
+
 export async function createUser(params: {
   email: string;
-  name: string;
+  name?: string;
+  fullName?: string;
   password: string;
 }): Promise<AuthUser> {
-  const parsed = RegisterSchema.safeParse(params);
+  const parsed = RegisterSchema.safeParse({
+    email: params.email,
+    name: params.name ?? params.fullName ?? '',
+    password: params.password,
+  });
   if (!parsed.success) {
     throw new Error('Invalid registration payload');
   }
@@ -103,7 +254,8 @@ export async function createUser(params: {
     [id, email, name, passwordHash, Roles.VIEWER]
   );
 
-  return mapUserRow(rows[0]);
+  const organizationId = await ensureDefaultOrganization(id, Roles.VIEWER, `${name}'s Organization`);
+  return mapUserRow({ ...rows[0], organization_id: organizationId });
 }
 
 export async function authenticateUser(email: string, password: string): Promise<AuthUser | null> {
@@ -120,7 +272,8 @@ export async function authenticateUser(email: string, password: string): Promise
   const valid = await verifyPassword(password, row.password_hash as string);
   if (!valid) return null;
 
-  return mapUserRow(row);
+  const organizationId = await resolveUserOrganizationId(row.id as string);
+  return mapUserRow({ ...row, organization_id: organizationId });
 }
 
 export async function createSession(userId: string): Promise<string> {
@@ -154,7 +307,8 @@ export async function getSession(token: string): Promise<AuthUser | null> {
   const row = rows[0];
   if (!row) return null;
 
-  return mapUserRow(row);
+  const organizationId = await resolveUserOrganizationId(row.id as string);
+  return mapUserRow({ ...row, organization_id: organizationId });
 }
 
 export async function destroySession(token: string): Promise<void> {
@@ -166,7 +320,38 @@ export async function getUserById(id: string): Promise<AuthUser | null> {
   const { rows } = await pool.query(`SELECT id, email, name, role FROM users WHERE id = $1`, [id]);
   const row = rows[0];
   if (!row) return null;
-  return mapUserRow(row);
+  const organizationId = await resolveUserOrganizationId(row.id as string);
+  return mapUserRow({ ...row, organization_id: organizationId });
+}
+
+export async function refreshSessionTokens(refreshToken: string): Promise<{
+  user: AuthUser;
+  accessToken: string;
+  refreshToken: string;
+  sessionToken: string;
+} | null> {
+  const claims = verifyRefreshToken(refreshToken);
+  if (claims) {
+    const user = (await getUserById(claims.id)) ?? {
+      id: claims.id,
+      email: claims.email,
+      name: claims.name,
+      fullName: claims.fullName,
+      role: claims.role,
+      organizationId: claims.organizationId,
+    };
+    const sessionToken = await createSession(user.id);
+    const pair = issueTokenPair(user);
+    return { user, sessionToken, ...pair };
+  }
+
+  const sessionUser = await getSession(refreshToken);
+  if (!sessionUser) return null;
+
+  await destroySession(refreshToken);
+  const sessionToken = await createSession(sessionUser.id);
+  const pair = issueTokenPair(sessionUser);
+  return { user: sessionUser, sessionToken, ...pair };
 }
 
 export async function ensureProjectMembership(
