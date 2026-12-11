@@ -16,6 +16,17 @@ import {
 } from './processControl';
 import { reconcileOrphanedRunningJobs as reconcileRunningJobs } from './jobRecovery';
 import {
+  findHighestStageTimetableFile,
+  parseHighestStageSnapshot,
+} from './highestStageParser';
+import { publishJobEvent } from './jobProgressBus';
+import {
+  createSolverProgressTracker,
+  type PartialScheduleSnapshot,
+  type SolverLogEntry,
+  type UnplacedActivityDiagnostic,
+} from './solverProgress';
+import {
   buildEnrichedTimetable,
   EnrichedTimetableResult,
   parseActivitiesXml,
@@ -25,6 +36,54 @@ import {
 
 export const FET_QUEUE_NAME = 'fet-generation-queue';
 const MAX_LOG_BYTES = 32 * 1024;
+const PROGRESS_PUBLISH_INTERVAL_MS = 500;
+
+export class FetJobTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FetJobTimeoutError';
+  }
+}
+
+export function isTimeoutFailure(err: unknown, logs = ''): boolean {
+  if (err instanceof FetJobTimeoutError) return true;
+  const cause = err && typeof err === 'object' ? (err as { cause?: unknown }).cause : undefined;
+  if (cause instanceof FetJobTimeoutError) return true;
+  const message = `${err instanceof Error ? err.message : String(err)}\n${logs}`.toLowerCase();
+  return (
+    message.includes('timed out') ||
+    message.includes('time limit exceeded') ||
+    message.includes('time exceeded') ||
+    message.includes('maximum time')
+  );
+}
+
+export function buildFetArgs(
+  inputPath: string,
+  outputDir: string,
+  timeLimitSec = 45,
+  randomSeed?: RandomSeedConfig
+): string[] {
+  const args = [
+    `--inputfile=${inputPath}`,
+    `--outputdir=${outputDir}`,
+    `--timelimitseconds=${timeLimitSec}`,
+    '--verbose=true',
+  ];
+
+  if (randomSeed) {
+    args.push(
+      `--randomseeds10=${randomSeed.s10}`,
+      `--randomseeds11=${randomSeed.s11}`,
+      `--randomseeds12=${randomSeed.s12}`,
+      `--randomseeds20=${randomSeed.s20}`,
+      `--randomseeds21=${randomSeed.s21}`,
+      `--randomseeds22=${randomSeed.s22}`
+    );
+  }
+
+  return args;
+}
 
 export interface RandomSeedConfig {
   s10: number;
@@ -50,6 +109,13 @@ export interface FetJobResult {
   softConflicts: SoftConflictsReport;
   rawActivitiesXml: string;
   logs: string;
+  partialSchedule?: PartialScheduleSnapshot | null;
+  unplacedActivityIds?: number[];
+  unplacedActivities?: UnplacedActivityDiagnostic[];
+  highestStage?: number;
+  placedActivities?: number;
+  totalActivities?: number;
+  structuredLogs?: SolverLogEntry[];
 }
 
 export function resolveFetEnginePaths() {
@@ -81,28 +147,13 @@ function runFetBinary(
   inputPath: string,
   outputDir: string,
   timeLimitSec = 45,
-  randomSeed?: RandomSeedConfig
+  randomSeed?: RandomSeedConfig,
+  tracker?: ReturnType<typeof createSolverProgressTracker>
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const { binaryPath, libPath } = resolveFetEnginePaths();
     const timeoutMs = (timeLimitSec + 15) * 1000;
-
-    const args = [
-      `--inputfile=${inputPath}`,
-      `--outputdir=${outputDir}`,
-      `--timelimitseconds=${timeLimitSec}`,
-    ];
-
-    if (randomSeed) {
-      args.push(
-        `--randomseeds10=${randomSeed.s10}`,
-        `--randomseeds11=${randomSeed.s11}`,
-        `--randomseeds12=${randomSeed.s12}`,
-        `--randomseeds20=${randomSeed.s20}`,
-        `--randomseeds21=${randomSeed.s21}`,
-        `--randomseeds22=${randomSeed.s22}`
-      );
-    }
+    const args = buildFetArgs(inputPath, outputDir, timeLimitSec, randomSeed);
 
     const child = spawn(binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -116,18 +167,32 @@ function runFetBinary(
     let logs = '';
     const active = trackActiveFetProcess(jobId, child);
     const watchdog = setTimeout(() => {
-      active.terminate(new Error(`fet-cl timed out after ${timeoutMs / 1000}s`));
+      active.terminate(new FetJobTimeoutError(`fet-cl timed out after ${timeoutMs / 1000}s`));
     }, timeoutMs);
+
+    const progressTimer = tracker
+      ? setInterval(() => {
+          void publishJobEvent(jobId, tracker.snapshot('RUNNING'));
+        }, PROGRESS_PUBLISH_INTERVAL_MS)
+      : null;
+
+    const clearTimers = () => {
+      clearTimeout(watchdog);
+      if (progressTimer) clearInterval(progressTimer);
+    };
 
     child.stdout.on('data', (chunk: Buffer) => {
       logs = appendCappedLog(logs, chunk);
+      tracker?.pushChunk(chunk, 'stdout');
     });
     child.stderr.on('data', (chunk: Buffer) => {
       logs = appendCappedLog(logs, chunk);
+      tracker?.pushChunk(chunk, 'stderr');
     });
 
     child.on('error', (err) => {
-      clearTimeout(watchdog);
+      clearTimers();
+      tracker?.flush();
       if (active.reason) {
         reject(new Error(`${active.reason.message}:\n${logs}`, { cause: active.reason }));
         return;
@@ -136,13 +201,19 @@ function runFetBinary(
     });
 
     child.on('close', (code) => {
-      clearTimeout(watchdog);
+      clearTimers();
+      tracker?.flush();
       if (active.reason) {
         reject(new Error(`${active.reason.message}:\n${logs}`, { cause: active.reason }));
       } else if (code === 0) {
         resolve(logs);
       } else {
-        reject(new Error(`fet-cl exited with code ${code}:\n${logs}`));
+        const message = `fet-cl exited with code ${code}:\n${logs}`;
+        if (isTimeoutFailure(message, logs)) {
+          reject(new Error(message, { cause: new FetJobTimeoutError(message) }));
+          return;
+        }
+        reject(new Error(message));
       }
     });
   });
@@ -210,12 +281,23 @@ export function startFetWorker() {
       const inputFile = path.join(workDir, 'input.fet');
       const outputDir = path.join(workDir, 'out');
 
+      let importedInput: ImportedFetDocument | null = null;
+      try {
+        importedInput = parseFetInputXml(rawXml);
+      } catch {
+        // Non-fatal: continue even if input metadata couldn't be parsed upfront
+      }
+      const totalActivities =
+        importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
+      const tracker = createSolverProgressTracker({ jobId, totalActivities });
+
       markFetJobActive(jobId);
       try {
         await pool.query(
           `UPDATE timetable_jobs SET status = 'RUNNING', updated_at = NOW() WHERE id = $1`,
           [jobId]
         );
+        await publishJobEvent(jobId, tracker.snapshot('RUNNING', { type: 'status' }));
         await fs.mkdir(outputDir, { recursive: true });
         await fs.writeFile(inputFile, rawXml, 'utf-8');
 
@@ -224,7 +306,8 @@ export function startFetWorker() {
           inputFile,
           outputDir,
           timeLimitSeconds,
-          randomSeed
+          randomSeed,
+          tracker
         );
 
         const { activitiesXmlPath, softConflictsPath } = await findOutputFiles(outputDir);
@@ -240,19 +323,17 @@ export function startFetWorker() {
           softConflictsTxt = await fs.readFile(softConflictsPath, 'utf-8').catch(() => null);
         }
 
-        let importedInput: ImportedFetDocument | null = null;
-        try {
-          importedInput = parseFetInputXml(rawXml);
-        } catch {
-          // Non-fatal: continue with rawSlots if input metadata couldn't be parsed
-        }
-
         const enriched = buildEnrichedTimetable(rawSlots, importedInput, softConflictsTxt);
+        const state = tracker.getState();
 
         const resultPayload: FetJobResult = {
           ...enriched,
           rawActivitiesXml: activitiesXml,
           logs: stdout,
+          highestStage: Math.max(state.highestStage, enriched.schedule.length),
+          placedActivities: enriched.schedule.length,
+          totalActivities: Math.max(totalActivities, enriched.schedule.length),
+          structuredLogs: state.logs,
         };
 
         await pool.query(
@@ -270,6 +351,17 @@ export function startFetWorker() {
           console.warn(`Failed to persist normalized allocations for job ${jobId}:`, allocErr);
         });
 
+        await publishJobEvent(
+          jobId,
+          tracker.snapshot('DONE', {
+            type: 'complete',
+            placedActivities: enriched.schedule.length,
+            totalActivities: Math.max(totalActivities, enriched.schedule.length),
+            highestStage: Math.max(state.highestStage, enriched.schedule.length),
+            softConflictWeight: enriched.summary.softConflictWeight,
+          })
+        );
+
         // Cache completed timetable in Redis for 24 hours (best-effort)
         if (isRedisReady()) {
           try {
@@ -285,11 +377,65 @@ export function startFetWorker() {
 
         return resultPayload;
       } catch (err: any) {
-        const status = err?.cause instanceof FetJobCancelledError ? 'CANCELLED' : 'FAILED';
-        await pool.query(
-          `UPDATE timetable_jobs SET status = $1, error = $2, updated_at = NOW() WHERE id = $3`,
-          [status, err.message || 'Unknown solver error', jobId]
-        );
+        const isCancelled = err?.cause instanceof FetJobCancelledError;
+        const isTimeout = !isCancelled && isTimeoutFailure(err);
+        const status = isCancelled ? 'CANCELLED' : isTimeout ? 'TIMEOUT' : 'FAILED';
+        const errorMessage = err?.message || 'Unknown solver error';
+        const state = tracker.getState();
+
+        if (isTimeout) {
+          let recovery = null;
+          try {
+            const highestStageFile = await findHighestStageTimetableFile(outputDir);
+            if (highestStageFile) {
+              const xml = await fs.readFile(highestStageFile, 'utf-8');
+              recovery = parseHighestStageSnapshot(xml, importedInput, state.highestStage);
+            }
+          } catch (parseErr: any) {
+            console.warn(`Failed to parse highest-stage snapshot for job ${jobId}:`, parseErr.message);
+          }
+
+          const partialPayload = {
+            partialSchedule: recovery?.partialSchedule ?? null,
+            unplacedActivityIds: recovery?.unplacedActivityIds ?? [],
+            unplacedActivities: recovery?.unplacedActivities ?? [],
+            highestStage: recovery?.highestStage ?? state.highestStage,
+            placedActivities: recovery?.placedActivities ?? state.placedActivities,
+            totalActivities: recovery?.totalActivities ?? totalActivities,
+            logs: state.logs,
+          };
+
+          await pool.query(
+            `UPDATE timetable_jobs
+             SET status = 'TIMEOUT',
+                 result = $1,
+                 error = $2,
+                 updated_at = NOW()
+             WHERE id = $3`,
+            [JSON.stringify(partialPayload), errorMessage, jobId]
+          );
+
+          await publishJobEvent(
+            jobId,
+            tracker.snapshot('TIMEOUT', {
+              type: 'timeout',
+              error: errorMessage,
+              ...partialPayload,
+            })
+          );
+        } else {
+          await pool.query(
+            `UPDATE timetable_jobs SET status = $1, error = $2, updated_at = NOW() WHERE id = $3`,
+            [status, errorMessage, jobId]
+          );
+          await publishJobEvent(
+            jobId,
+            tracker.snapshot(status, {
+              type: status === 'CANCELLED' ? 'status' : 'error',
+              error: errorMessage,
+            })
+          );
+        }
         throw err;
       } finally {
         // Always clean up temp directory to protect ephemeral disk
