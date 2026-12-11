@@ -654,6 +654,104 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/projects/{projectId}/revisions:
+    get:
+      tags: [Projects]
+      operationId: listProjectRevisions
+      summary: List Project Revision Snapshots
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Ordered list of project revision snapshots
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRevisionListResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/revisions/{revId}/restore:
+    post:
+      tags: [Projects]
+      operationId: restoreProjectRevision
+      summary: Restore a Project Revision Atomically
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: revId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Revision UUID to restore
+      responses:
+        "200":
+          description: Project entities and constraints replaced atomically
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectRevisionRestoreResponse"
+        "403":
+          description: Forbidden (requires ADMIN or SCHEDULER role)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project or revision not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/clone:
+    post:
+      tags: [Projects]
+      operationId: cloneProject
+      summary: Clone Project (Term Rollover) Carrying Over Selected Master Data
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CloneProjectRequest"
+      responses:
+        "201":
+          description: Project cloned with selected master data carried over
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloneProjectResponse"
+        "400":
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Forbidden (requires ADMIN or SCHEDULER role)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/projects/{projectId}/days:
     get:
       tags: [FET Data CRUD]
@@ -2488,6 +2586,70 @@ components:
         projectId: { type: string, format: uuid }
         entity: { type: string }
         rowsProcessed: { type: integer }
+
+    ProjectRevision:
+      type: object
+      required: [id, projectId, revisionNumber, reason, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        revisionNumber: { type: integer }
+        reason: { type: string }
+        createdBy: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    ProjectRevisionListResponse:
+      type: object
+      required: [projectId, count, revisions]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        revisions:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectRevision" }
+
+    ProjectRevisionRestoreResponse:
+      type: object
+      required: [restored, projectId, revisionId, revisionNumber, replacedEntities]
+      properties:
+        restored: { type: boolean }
+        projectId: { type: string, format: uuid }
+        revisionId: { type: string, format: uuid }
+        revisionNumber: { type: integer }
+        replacedEntities:
+          type: array
+          items: { type: string }
+
+    CloneProjectRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        slug: { type: string, minLength: 1 }
+        carryOverBuildings: { type: boolean, default: true }
+        carryOverRooms: { type: boolean, default: true }
+        carryOverTeachers: { type: boolean, default: true }
+        carryOverBaseRules: { type: boolean, default: true }
+
+    CloneProjectResponse:
+      type: object
+      required: [id, slug, name, mode, copied]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        mode: { type: string }
+        fetVersion: { type: string }
+        comments: { type: string }
+        source: { type: string }
+        organizationId: { type: string, format: uuid, nullable: true }
+        copied:
+          type: object
+          required: [buildings, rooms, teachers, constraints]
+          properties:
+            buildings: { type: integer }
+            rooms: { type: integer }
+            teachers: { type: integer }
+            constraints: { type: integer }
 
     GenerateProjectResponse:
       type: object
