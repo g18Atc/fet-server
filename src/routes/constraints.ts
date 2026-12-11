@@ -13,6 +13,22 @@ import {
   requireProject,
 } from './utils';
 
+function rejectInvalidConstraintPayload(
+  res: import('express').Response,
+  constraintType: string,
+  category: 'TIME' | 'SPACE',
+  payload: Record<string, unknown>
+): boolean {
+  const payloadCheck = validateConstraintPayload(constraintType, category, payload);
+  if (payloadCheck.ok) return false;
+  res.status(400).json({
+    error: payloadCheck.error,
+    expectedFields: payloadCheck.expectedFields,
+    details: payloadCheck.details,
+  });
+  return true;
+}
+
 export const constraintsRouter = Router();
 
 const CreateConstraintSchema = z.object({
@@ -75,15 +91,7 @@ constraintsRouter.post(
     if (!project) return;
     const body = parseBody(CreateConstraintSchema, req.body, res);
     if (!body) return;
-
-    const payloadCheck = validateConstraintPayload(body.constraintType, body.category, body.payload);
-    if (!payloadCheck.ok) {
-      return res.status(400).json({
-        error: payloadCheck.error,
-        expectedFields: payloadCheck.expectedFields,
-        details: payloadCheck.details,
-      });
-    }
+    if (rejectInvalidConstraintPayload(res, body.constraintType, body.category, body.payload)) return;
 
     const { rows } = await pool.query(
       `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
@@ -121,17 +129,15 @@ constraintsRouter.patch(
         [constraintId, project.id]
       );
       if (existing.rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
-      const payloadCheck = validateConstraintPayload(
-        existing.rows[0].constraint_type,
-        existing.rows[0].category,
-        body.payload
-      );
-      if (!payloadCheck.ok) {
-        return res.status(400).json({
-          error: payloadCheck.error,
-          expectedFields: payloadCheck.expectedFields,
-          details: payloadCheck.details,
-        });
+      if (
+        rejectInvalidConstraintPayload(
+          res,
+          existing.rows[0].constraint_type,
+          existing.rows[0].category,
+          body.payload
+        )
+      ) {
+        return;
       }
     }
 

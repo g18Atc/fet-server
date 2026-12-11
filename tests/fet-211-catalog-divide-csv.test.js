@@ -10,30 +10,26 @@ const { signAccessToken } = require('../dist/services/authService');
 const { validateConstraintPayload, FET_CONSTRAINT_CATALOG } = require('../dist/services/constraintCatalog');
 const { exportProjectCsv, importCsvIntoProject } = require('../dist/services/projectService');
 
-function requestJson(baseUrl, path, { method = 'GET', headers = {}, body } = {}) {
+function sendJson(baseUrl, path, method = 'GET', headers = {}, body = undefined) {
   return new Promise((resolve, reject) => {
-    const payload = body !== undefined ? JSON.stringify(body) : null;
-    const req = http.request(
-      `${baseUrl}${path}`,
-      {
-        method,
-        headers: {
-          Connection: 'close',
-          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
-          ...headers,
-        },
+    const raw = body !== undefined ? JSON.stringify(body) : null;
+    const req = http.request(`${baseUrl}${path}`, {
+      method,
+      headers: {
+        Connection: 'close',
+        ...(raw ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(raw) } : {}),
+        ...headers,
       },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : null });
-        });
-      }
-    );
+    }, (res) => {
+      const buf = [];
+      res.on('data', (d) => buf.push(d));
+      res.on('end', () => {
+        const text = Buffer.concat(buf).toString('utf8');
+        resolve({ status: res.statusCode, json: text ? JSON.parse(text) : null });
+      });
+    });
     req.on('error', reject);
-    if (payload) req.write(payload);
+    if (raw) req.write(raw);
     req.end();
   });
 }
@@ -175,7 +171,7 @@ test('FET-211: GET /api/fet/catalog, POST /constraints validation, and POST /stu
 
   try {
     // 1. GET /api/fet/catalog
-    const catRes = await requestJson(baseUrl, '/api/fet/catalog', { headers: authHeader });
+    const catRes = await sendJson(baseUrl, '/api/fet/catalog', 'GET', authHeader);
     assert.equal(catRes.status, 200);
     assert.ok(catRes.json.constraintCount >= 50);
     assert.ok(catRes.json.csvEntities.import.includes('buildings'));
@@ -188,38 +184,26 @@ test('FET-211: GET /api/fet/catalog, POST /constraints validation, and POST /stu
     assert.ok(maxHoursMeta.fields.some((f) => f.name === 'Teacher_Name'));
 
     // 2. POST /constraints rejects wrong XML key with 400
-    const badConstraint = await requestJson(baseUrl, `/api/projects/${projectId}/constraints`, {
-      method: 'POST',
-      headers: authHeader,
-      body: {
-        category: 'TIME',
-        constraintType: 'ConstraintTeacherMaxHoursDaily',
-        payload: { Teacher: 'Alice', Maximum_Hours_Daily: 5 },
-      },
+    const badConstraint = await sendJson(baseUrl, `/api/projects/${projectId}/constraints`, 'POST', authHeader, {
+      category: 'TIME',
+      constraintType: 'ConstraintTeacherMaxHoursDaily',
+      payload: { Teacher: 'Alice', Maximum_Hours_Daily: 5 },
     });
     assert.equal(badConstraint.status, 400);
     assert.ok(badConstraint.json.expectedFields.includes('Teacher_Name'));
 
     // 3. POST /constraints accepts valid XML key with 201
-    const goodConstraint = await requestJson(baseUrl, `/api/projects/${projectId}/constraints`, {
-      method: 'POST',
-      headers: authHeader,
-      body: {
-        category: 'TIME',
-        constraintType: 'ConstraintTeacherMaxHoursDaily',
-        payload: { Teacher_Name: 'Alice', Maximum_Hours_Daily: 5 },
-      },
+    const goodConstraint = await sendJson(baseUrl, `/api/projects/${projectId}/constraints`, 'POST', authHeader, {
+      category: 'TIME',
+      constraintType: 'ConstraintTeacherMaxHoursDaily',
+      payload: { Teacher_Name: 'Alice', Maximum_Hours_Daily: 5 },
     });
     assert.equal(goodConstraint.status, 201);
 
     // 4. POST /students/divide-year creates 2x2 groups + subgroups
-    const divRes = await requestJson(baseUrl, `/api/projects/${projectId}/students/divide-year`, {
-      method: 'POST',
-      headers: authHeader,
-      body: {
-        yearId,
-        categories: [{ divisions: ['A', 'B'] }, { divisions: ['Sci', 'Arts'] }],
-      },
+    const divRes = await sendJson(baseUrl, `/api/projects/${projectId}/students/divide-year`, 'POST', authHeader, {
+      yearId,
+      categories: [{ divisions: ['A', 'B'] }, { divisions: ['Sci', 'Arts'] }],
     });
     assert.equal(divRes.status, 201);
     assert.equal(divRes.json.createdGroupCount, 4);
