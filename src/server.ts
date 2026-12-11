@@ -19,6 +19,17 @@ import {
   startFetWorker,
 } from './worker/fetWorker';
 import { cancelActiveFetProcess } from './worker/processControl';
+import {
+  getLatestJobProgress,
+  publishJobEvent,
+  subscribeJobEvents,
+} from './worker/jobProgressBus';
+import {
+  isTerminalJobStatus,
+  type SolveJobStreamStatus,
+  type SolveStreamEventType,
+  type SolverProgressEvent,
+} from './worker/solverProgress';
 import { healthRouter } from './routes/health';
 import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
@@ -196,6 +207,7 @@ GET | /api/examples/:exampleId | Inspect built-in example payload & stats
 POST | /api/examples/:exampleId/run | Run built-in example dataset through FET solver
 GET | /api/jobs | List recent jobs
 GET | /api/jobs/:jobId | Get job status and enriched multi-view result
+GET | /api/jobs/:jobId/stream | Stream real-time SSE solver progress and timeout diagnostics
 GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|students|rooms|days|conflicts)
 GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
 POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
@@ -543,6 +555,9 @@ async function fetchJobRecord(jobId: string) {
     ).catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
   }
 
+  const resultObj =
+    row.result && typeof row.result === 'object' ? (row.result as Record<string, unknown>) : null;
+
   return {
     jobId: row.id as string,
     projectId: row.project_id as string | null,
@@ -552,10 +567,182 @@ async function fetchJobRecord(jobId: string) {
     error: row.error as string | null,
     softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
     isLocked: Boolean(row.is_locked),
+    ...(resultObj?.partialSchedule !== undefined
+      ? { partialSchedule: resultObj.partialSchedule }
+      : {}),
+    ...(Array.isArray(resultObj?.unplacedActivityIds)
+      ? { unplacedActivityIds: resultObj.unplacedActivityIds }
+      : {}),
+    ...(Array.isArray(resultObj?.unplacedActivities)
+      ? { unplacedActivities: resultObj.unplacedActivities }
+      : {}),
+    ...(typeof resultObj?.highestStage === 'number'
+      ? { highestStage: resultObj.highestStage }
+      : {}),
+    ...(typeof resultObj?.placedActivities === 'number'
+      ? { placedActivities: resultObj.placedActivities }
+      : {}),
+    ...(typeof resultObj?.totalActivities === 'number'
+      ? { totalActivities: resultObj.totalActivities }
+      : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
+
+function eventTypeForStatus(status: string): SolveStreamEventType {
+  switch (status) {
+    case 'DONE':
+      return 'complete';
+    case 'TIMEOUT':
+      return 'timeout';
+    case 'FAILED':
+      return 'error';
+    case 'CANCELLED':
+      return 'status';
+    default:
+      return 'progress';
+  }
+}
+
+function buildStreamSnapshotFromRecord(
+  record: NonNullable<Awaited<ReturnType<typeof fetchJobRecord>>>,
+  cachedProgress: SolverProgressEvent | null
+): SolverProgressEvent {
+  if (cachedProgress && cachedProgress.status === record.status) {
+    return cachedProgress;
+  }
+
+  const resultObj =
+    record.result && typeof record.result === 'object'
+      ? (record.result as Record<string, unknown>)
+      : null;
+  const createdMs =
+    'createdAt' in record && record.createdAt ? new Date(record.createdAt).getTime() : Date.now();
+  const updatedMs =
+    'updatedAt' in record && record.updatedAt ? new Date(record.updatedAt).getTime() : Date.now();
+  const elapsedMs = Math.max(0, updatedMs - createdMs);
+  const status = record.status as SolveJobStreamStatus;
+
+  return {
+    type: eventTypeForStatus(status),
+    jobId: record.jobId,
+    status,
+    placedActivities:
+      typeof resultObj?.placedActivities === 'number'
+        ? resultObj.placedActivities
+        : cachedProgress?.placedActivities ?? 0,
+    totalActivities:
+      typeof resultObj?.totalActivities === 'number'
+        ? resultObj.totalActivities
+        : cachedProgress?.totalActivities ?? 0,
+    highestStage:
+      typeof resultObj?.highestStage === 'number'
+        ? resultObj.highestStage
+        : cachedProgress?.highestStage ?? 0,
+    elapsedMs,
+    elapsedSeconds: Number((elapsedMs / 1000).toFixed(2)),
+    updatedAt: new Date(updatedMs).toISOString(),
+    softConflictWeight: 'softConflictWeight' in record ? record.softConflictWeight : null,
+    error: record.error ?? null,
+    ...(resultObj?.partialSchedule !== undefined
+      ? { partialSchedule: resultObj.partialSchedule as SolverProgressEvent['partialSchedule'] }
+      : {}),
+    ...(Array.isArray(resultObj?.unplacedActivityIds)
+      ? { unplacedActivityIds: resultObj.unplacedActivityIds as number[] }
+      : {}),
+    ...(Array.isArray(resultObj?.unplacedActivities)
+      ? {
+          unplacedActivities:
+            resultObj.unplacedActivities as SolverProgressEvent['unplacedActivities'],
+        }
+      : {}),
+    ...(Array.isArray(resultObj?.structuredLogs)
+      ? { logs: resultObj.structuredLogs as SolverProgressEvent['logs'] }
+      : Array.isArray(resultObj?.logs)
+        ? { logs: resultObj.logs as SolverProgressEvent['logs'] }
+        : cachedProgress?.logs
+          ? { logs: cachedProgress.logs }
+          : { logs: [] }),
+  };
+}
+
+function writeSseFrame(res: Response, event: SolverProgressEvent) {
+  res.write(`event: ${event.type}\n`);
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+// 9a. Server-Sent Events stream for real-time solver progress (500ms cadence)
+app.get(
+  '/api/jobs/:jobId/stream',
+  asyncHandler(async (req, res) => {
+    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
+    if (!parsedId.success) {
+      return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
+    }
+
+    const jobId = parsedId.data;
+    const record = await fetchJobRecord(jobId);
+    if (!record) {
+      return res.status(404).json({ error: 'Job not found' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const cachedProgress = await getLatestJobProgress(jobId);
+    let latestEvent = buildStreamSnapshotFromRecord(record, cachedProgress);
+    let closed = false;
+    let interval: NodeJS.Timeout | null = null;
+    let unsubscribe: (() => void) | null = null;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    };
+
+    writeSseFrame(res, latestEvent);
+    if (isTerminalJobStatus(latestEvent.status)) {
+      cleanup();
+      return;
+    }
+
+    unsubscribe = subscribeJobEvents(jobId, (incoming) => {
+      if (closed) return;
+      latestEvent = incoming;
+      writeSseFrame(res, incoming);
+      if (isTerminalJobStatus(incoming.status)) {
+        cleanup();
+      }
+    });
+
+    interval = setInterval(() => {
+      if (closed) return;
+      const frame: SolverProgressEvent = {
+        ...latestEvent,
+        type: 'progress',
+        updatedAt: new Date().toISOString(),
+      };
+      writeSseFrame(res, frame);
+    }, 500);
+
+    req.on('close', cleanup);
+  })
+);
 
 // 9. Check Job Status & Retrieve Parsed Output
 app.get(
@@ -632,6 +819,18 @@ app.post(
            WHERE id = $1 AND status = 'PENDING'`,
           [jobId]
         );
+        await publishJobEvent(jobId, {
+          type: 'status',
+          jobId,
+          status: 'CANCELLED',
+          placedActivities: 0,
+          totalActivities: 0,
+          highestStage: 0,
+          elapsedMs: 0,
+          elapsedSeconds: 0,
+          updatedAt: new Date().toISOString(),
+          error: 'Cancelled before execution',
+        });
         return res.json({ jobId, status: 'CANCELLED' });
       }
     }
@@ -656,7 +855,22 @@ app.post(
       `SELECT status FROM timetable_jobs WHERE id = $1`,
       [jobId]
     );
-    return res.json({ jobId, status: finalRows[0]?.status ?? 'CANCELLED' });
+    const finalStatus = (finalRows[0]?.status ?? 'CANCELLED') as SolveJobStreamStatus;
+    if (finalStatus === 'CANCELLED') {
+      await publishJobEvent(jobId, {
+        type: 'status',
+        jobId,
+        status: 'CANCELLED',
+        placedActivities: 0,
+        totalActivities: 0,
+        highestStage: 0,
+        elapsedMs: 0,
+        elapsedSeconds: 0,
+        updatedAt: new Date().toISOString(),
+        error: 'Cancelled by request',
+      });
+    }
+    return res.json({ jobId, status: finalStatus });
   })
 );
 
