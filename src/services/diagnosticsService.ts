@@ -132,7 +132,7 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function extractSlotKeys(payload: Record<string, unknown>): Array<{ day: string; hour: string; key: string }> {
+export function extractSlotKeys(payload: Record<string, unknown>): Array<{ day: string; hour: string; key: string }> {
   const candidates =
     payload.Break_Time ??
     payload.Not_Available_Time ??
@@ -165,7 +165,7 @@ function extractRoomNamesFromPayload(payload: Record<string, unknown>): string[]
   return Array.from(new Set(rooms));
 }
 
-function getDescendants(
+export function getDescendants(
   rootId: string,
   childrenById: Map<string, SnapshotStudentSet[]>
 ): SnapshotStudentSet[] {
@@ -185,7 +185,7 @@ function getDescendants(
   return result;
 }
 
-function getEffectiveRoomCapacity(
+export function getEffectiveRoomCapacity(
   room: SnapshotRoom,
   realRoomCapByName: Map<string, number>
 ): number {
