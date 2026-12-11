@@ -9,7 +9,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { initDb, pool } from './config/db';
 import { isRedisReady, redis, withTimeout } from './config/redis';
-import { JobIdParamSchema, JobStatusSchema, TimetablePayloadSchema } from './xml/schema';
+import { JobIdParamSchema, JobStatusSchema, RandomSeedSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
 import {
@@ -44,6 +44,12 @@ import {
 } from './middleware/auth';
 import { generateRateLimiter, importFetRateLimiter } from './middleware/rateLimit';
 import { rejectUnsafeXmlBody } from './xml/xmlSecurity';
+import {
+  applyAllocationMove,
+  loadJobMoveContext,
+  validateAllocationMove,
+} from './services/moveService';
+import { compileProjectToFetXml, ExtraFetConstraint } from './services/projectService';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -213,6 +219,9 @@ GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|stud
 GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
 POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
 POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
+POST | /api/jobs/:jobId/allocations/:allocationId/validate-move | Validate interactive move across all 6 clash categories
+POST | /api/jobs/:jobId/allocations/:allocationId/move | Commit validated move or swap and invalidate Redis cache
+POST | /api/jobs/:jobId/resolve-subset | Re-solve unlocked activities while keeping locked allocations pinned
 DELETE | /api/jobs/:jobId | Delete job record and cache
 `
   .trim()
@@ -1111,6 +1120,251 @@ app.post(
     });
 
     return res.json({ jobId: job.id, unlocked: true, removedConstraints });
+  })
+);
+
+const ValidateMoveBodySchema = z.object({
+  targetDay: z.string().trim().min(1),
+  targetHour: z.string().trim().min(1),
+  targetRoom: z.string().trim().min(1).nullable().optional(),
+  targetRealRooms: z.array(z.string().trim().min(1)).optional(),
+});
+
+const CommitMoveBodySchema = ValidateMoveBodySchema.extend({
+  swapWithAllocationId: z.string().uuid().optional(),
+});
+
+const ResolveSubsetBodySchema = z.object({
+  unlockActivityIds: z.array(z.number().int().positive()).optional(),
+  timeLimitSeconds: z.number().int().min(1).max(300).optional(),
+  randomSeed: RandomSeedSchema.optional(),
+});
+
+// 13b. Validate an interactive allocation move across 6 clash categories (< 15ms p95)
+app.post(
+  '/api/jobs/:jobId/allocations/:allocationId/validate-move',
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const allocationId = parseUuidParam(req.params.allocationId, 'allocationId', res);
+    if (!allocationId) return;
+    const body = parseBody(ValidateMoveBodySchema, req.body, res);
+    if (!body) return;
+
+    const ctx = await loadJobMoveContext(jobId, allocationId);
+    if ('error' in ctx) {
+      return res.status(ctx.status ?? 500).json({ error: ctx.error });
+    }
+
+    const result = validateAllocationMove({
+      snapshot: ctx.snapshot,
+      allocations: ctx.allocations,
+      sourceAllocation: ctx.sourceAllocation,
+      targetDay: body.targetDay,
+      targetHour: body.targetHour,
+      targetRoom: body.targetRoom,
+      targetRealRooms: body.targetRealRooms,
+    });
+
+    return res.json(result);
+  })
+);
+
+// 13c. Commit a validated allocation move (or atomic 2-way swap) and invalidate Redis cache
+app.post(
+  '/api/jobs/:jobId/allocations/:allocationId/move',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const allocationId = parseUuidParam(req.params.allocationId, 'allocationId', res);
+    if (!allocationId) return;
+    const body = parseBody(CommitMoveBodySchema, req.body, res);
+    if (!body) return;
+
+    const ctx = await loadJobMoveContext(jobId, allocationId);
+    if ('error' in ctx) {
+      return res.status(ctx.status ?? 500).json({ error: ctx.error });
+    }
+
+    let swapAllocation = undefined;
+    const ignoreIds = new Set<string>();
+    if (body.swapWithAllocationId) {
+      swapAllocation = ctx.allocations.find((a) => a.id === body.swapWithAllocationId);
+      if (!swapAllocation) {
+        return res.status(404).json({ error: 'Swap target allocation not found' });
+      }
+      ignoreIds.add(swapAllocation.id);
+    }
+
+    const validation = validateAllocationMove({
+      snapshot: ctx.snapshot,
+      allocations: ctx.allocations,
+      sourceAllocation: ctx.sourceAllocation,
+      targetDay: body.targetDay,
+      targetHour: body.targetHour,
+      targetRoom: body.targetRoom,
+      targetRealRooms: body.targetRealRooms,
+      ignoreAllocationIds: ignoreIds.size > 0 ? ignoreIds : undefined,
+      includeSuggestions: !body.swapWithAllocationId,
+    });
+
+    if (!validation.valid) {
+      return res.status(409).json({
+        error: 'Move violates scheduling constraints',
+        ...validation,
+      });
+    }
+
+    if (swapAllocation) {
+      const swapCheck = validateAllocationMove({
+        snapshot: ctx.snapshot,
+        allocations: ctx.allocations,
+        sourceAllocation: swapAllocation,
+        targetDay: ctx.sourceAllocation.day_name,
+        targetHour: ctx.sourceAllocation.hour_name,
+        targetRoom: ctx.sourceAllocation.room_name,
+        targetRealRooms: Array.isArray(ctx.sourceAllocation.real_rooms)
+          ? ctx.sourceAllocation.real_rooms
+          : [],
+        ignoreAllocationIds: new Set([ctx.sourceAllocation.id]),
+        includeSuggestions: false,
+      });
+      if (!swapCheck.valid) {
+        return res.status(409).json({
+          error: 'Swap target violates scheduling constraints in source slot',
+          ...swapCheck,
+        });
+      }
+    }
+
+    const applied = await applyAllocationMove({
+      jobId: ctx.job.id,
+      snapshot: ctx.snapshot,
+      sourceAllocation: ctx.sourceAllocation,
+      targetDay: body.targetDay,
+      targetHour: body.targetHour,
+      resolvedRoom: validation.resolvedRoom,
+      resolvedRealRooms: validation.resolvedRealRooms,
+      resolvedBuilding: validation.resolvedBuilding,
+      swapAllocation,
+    });
+
+    return res.json({
+      moved: true,
+      jobId: ctx.job.id,
+      allocation: applied.allocation,
+      swappedAllocation: applied.swappedAllocation,
+      cacheInvalidated: true,
+    });
+  })
+);
+
+// 13d. Re-solve unlocked subset while pinning locked allocations as temporary FET constraints
+app.post(
+  '/api/jobs/:jobId/resolve-subset',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  generateRateLimiter,
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const body = parseBody(ResolveSubsetBodySchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const jobRes = await pool.query<{ id: string; project_id: string | null; status: string }>(
+      `SELECT id, project_id, status FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
+    const job = jobRes.rows[0];
+    if (!job.project_id) {
+      return res.status(400).json({ error: 'Job is not linked to a persisted project' });
+    }
+
+    const { rows: allocRows } = await pool.query<{
+      fet_activity_id: number;
+      day_name: string;
+      hour_name: string;
+      room_name: string | null;
+      is_time_locked: boolean;
+      is_space_locked: boolean;
+    }>(
+      `SELECT fet_activity_id, day_name, hour_name, room_name, is_time_locked, is_space_locked
+       FROM timetable_allocations
+       WHERE job_id = $1
+       ORDER BY fet_activity_id ASC`,
+      [job.id]
+    );
+
+    const unlockSet = body.unlockActivityIds?.length ? new Set(body.unlockActivityIds) : null;
+    const extraConstraints: ExtraFetConstraint[] = [];
+    let pinnedCount = 0;
+    let unlockedCount = 0;
+
+    for (const row of allocRows) {
+      const isPinnedTime = unlockSet ? !unlockSet.has(row.fet_activity_id) : row.is_time_locked;
+      const isPinnedSpace = unlockSet
+        ? !unlockSet.has(row.fet_activity_id) && Boolean(row.room_name)
+        : row.is_space_locked && Boolean(row.room_name);
+
+      if (isPinnedTime || isPinnedSpace) {
+        pinnedCount += 1;
+      } else {
+        unlockedCount += 1;
+      }
+
+      if (isPinnedTime) {
+        extraConstraints.push({
+          category: 'TIME',
+          constraintType: 'ConstraintActivityPreferredStartingTime',
+          payload: {
+            Activity_Id: row.fet_activity_id,
+            Preferred_Day: row.day_name,
+            Preferred_Hour: row.hour_name,
+            Permanently_Locked: true,
+          },
+          comments: `Subset resolve pin from job ${job.id}`,
+        });
+      }
+      if (isPinnedSpace && row.room_name) {
+        extraConstraints.push({
+          category: 'SPACE',
+          constraintType: 'ConstraintActivityPreferredRoom',
+          payload: {
+            Activity_Id: row.fet_activity_id,
+            Room: row.room_name,
+            Permanently_Locked: true,
+          },
+          comments: `Subset resolve pin from job ${job.id}`,
+        });
+      }
+    }
+
+    const rawXml = await compileProjectToFetXml(job.project_id, {
+      autoAssignAnyRoomIfUnconstrained: true,
+      extraConstraints,
+    });
+    if (!rawXml) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+
+    const newJobId = randomUUID();
+    await enqueueJob({
+      jobId: newJobId,
+      rawXml,
+      projectId: job.project_id,
+      timeLimitSeconds: body.timeLimitSeconds ?? 45,
+      randomSeed: body.randomSeed,
+    });
+
+    return res.status(202).json({
+      jobId: newJobId,
+      sourceJobId: job.id,
+      projectId: job.project_id,
+      status: 'PENDING',
+      pinnedCount,
+      unlockedCount,
+    });
   })
 );
 
