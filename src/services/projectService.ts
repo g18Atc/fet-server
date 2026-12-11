@@ -1069,6 +1069,11 @@ export async function exportProjectCsv(projectId: string, entity: string): Promi
   if (!snap) return null;
 
   switch (entity) {
+    case 'buildings':
+      return toCsv(
+        ['Name', 'Long_Name', 'Code', 'Comments'],
+        snap.buildings.map((b) => [b.name, b.longName, b.code, b.comments])
+      );
     case 'teachers':
       return toCsv(
         ['Name', 'Code', 'Target_Number_of_Hours', 'Qualified_Subjects', 'Comments'],
@@ -1085,6 +1090,11 @@ export async function exportProjectCsv(projectId: string, entity: string): Promi
         ['Name', 'Long_Name', 'Code', 'Comments'],
         snap.subjects.map((s) => [s.name, s.longName, s.code, s.comments])
       );
+    case 'activity-tags':
+      return toCsv(
+        ['Name', 'Long_Name', 'Printable', 'Comments'],
+        snap.activityTags.map((t) => [t.name, t.longName, t.printable, t.comments])
+      );
     case 'rooms':
       return toCsv(
         ['Name', 'Building', 'Capacity', 'Virtual', 'Sets_of_Real_Rooms', 'Comments'],
@@ -1097,11 +1107,19 @@ export async function exportProjectCsv(projectId: string, entity: string): Promi
           r.comments,
         ])
       );
-    case 'students':
+    case 'students': {
+      const nameById = new Map(snap.studentSets.map((s) => [s.id, s.name]));
       return toCsv(
-        ['Level', 'Name', 'Number_of_Students', 'Comments'],
-        snap.studentSets.map((s) => [s.level, s.name, s.numberOfStudents, s.comments])
+        ['Level', 'Name', 'Parent', 'Number_of_Students', 'Comments'],
+        snap.studentSets.map((s) => [
+          s.level,
+          s.name,
+          s.parentId ? nameById.get(s.parentId) ?? '' : '',
+          s.numberOfStudents,
+          s.comments,
+        ])
       );
+    }
     case 'activities':
       return toCsv(
         ['Id', 'Activity_Group_Id', 'Teachers', 'Subject', 'Activity_Tags', 'Students', 'Duration', 'Total_Duration', 'Active', 'Comments'],
@@ -1204,7 +1222,19 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
     await client.query('BEGIN');
     let inserted = 0;
 
-    if (entity === 'subjects') {
+    if (entity === 'buildings') {
+      const toInsert = dataRows
+        .filter((r) => r[0])
+        .map((r) => [randomUUID(), projectId, r[0], r[1] || '', r[2] || '', r[3] || '']);
+      await bulkInsert(
+        client,
+        'buildings',
+        ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+        toInsert,
+        'ON CONFLICT (project_id, name) DO NOTHING'
+      );
+      inserted = toInsert.length;
+    } else if (entity === 'subjects') {
       const toInsert = dataRows
         .filter((r) => r[0])
         .map((r) => [randomUUID(), projectId, r[0], r[1] || '', r[2] || '', r[3] || '']);
@@ -1266,21 +1296,62 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
       );
       inserted = toInsert.length;
     } else if (entity === 'rooms') {
+      const existingBuildings = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM buildings WHERE project_id = $1`,
+        [projectId]
+      );
+      const buildingIdByName = new Map(existingBuildings.rows.map((b) => [b.name, b.id]));
+      const missingBuildings = new Map<string, string>();
+
+      for (const r of dataRows) {
+        const bName = (r[1] || '').trim();
+        if (bName && !buildingIdByName.has(bName) && !missingBuildings.has(bName)) {
+          const bId = randomUUID();
+          missingBuildings.set(bName, bId);
+          buildingIdByName.set(bName, bId);
+        }
+      }
+      if (missingBuildings.size > 0) {
+        await bulkInsert(
+          client,
+          'buildings',
+          ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+          Array.from(missingBuildings.entries()).map(([name, id]) => [id, projectId, name, '', '', '']),
+          'ON CONFLICT (project_id, name) DO NOTHING'
+        );
+      }
+
+      const headerHasRealRooms = rows[0]?.some((h) => h.toLowerCase() === 'sets_of_real_rooms');
       const toInsert = dataRows
         .filter((r) => r[0])
-        .map((r) => [
-          randomUUID(),
-          projectId,
-          null,
-          r[1] || '',
-          r[0],
-          '',
-          '',
-          Number(r[2]) || 30,
-          (r[3] || 'false').toLowerCase() === 'true',
-          '[]',
-          r[4] || '',
-        ]);
+        .map((r) => {
+          const buildingName = (r[1] || '').trim();
+          const buildingId = buildingName ? buildingIdByName.get(buildingName) ?? null : null;
+          let setsOfRealRooms = '[]';
+          let comments = r[4] || '';
+          if (headerHasRealRooms || (r[4] && r[4].trim().startsWith('['))) {
+            try {
+              const parsed = JSON.parse(r[4] || '[]');
+              if (Array.isArray(parsed)) setsOfRealRooms = JSON.stringify(parsed);
+            } catch {
+              setsOfRealRooms = '[]';
+            }
+            comments = r[5] || '';
+          }
+          return [
+            randomUUID(),
+            projectId,
+            buildingId,
+            buildingName,
+            r[0],
+            '',
+            '',
+            Number(r[2]) || 30,
+            (r[3] || 'false').toLowerCase() === 'true',
+            setsOfRealRooms,
+            comments,
+          ];
+        });
       await bulkInsert(
         client,
         'rooms',
@@ -1302,24 +1373,180 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
       );
       inserted = toInsert.length;
     } else if (entity === 'students') {
-      const toInsert = dataRows
-        .filter((r) => r[0])
-        .map((r) => [
-          randomUUID(),
-          projectId,
-          null,
-          'YEAR',
-          r[0],
-          '',
-          Number(r[1]) || 0,
-          r[2] || '',
-        ]);
+      const existingStudents = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM student_sets WHERE project_id = $1`,
+        [projectId]
+      );
+      const studentIdByName = new Map(existingStudents.rows.map((s) => [s.name, s.id]));
+
+      const isHierarchyCsv =
+        rows[0]?.[0]?.toLowerCase() === 'level' ||
+        dataRows.some((r) => ['YEAR', 'GROUP', 'SUBGROUP'].includes((r[0] || '').toUpperCase()));
+
+      if (!isHierarchyCsv) {
+        const toInsert = dataRows
+          .filter((r) => r[0])
+          .map((r) => [
+            randomUUID(),
+            projectId,
+            null,
+            'YEAR',
+            r[0],
+            '',
+            Number(r[1]) || 0,
+            r[2] || '',
+          ]);
+        await bulkInsert(
+          client,
+          'student_sets',
+          ['id', 'project_id', 'parent_id', 'level', 'name', 'long_name', 'number_of_students', 'comments'],
+          toInsert,
+          'ON CONFLICT (project_id, name) DO NOTHING'
+        );
+        inserted = toInsert.length;
+      } else {
+        const hasParentCol =
+          rows[0]?.some((h) => h.toLowerCase() === 'parent') ||
+          dataRows.some((r) => r.length >= 5);
+
+        const normalized = dataRows
+          .filter((r) => r[1])
+          .map((r) => {
+            const level = (r[0] || 'YEAR').toUpperCase();
+            const name = r[1];
+            const parentName = hasParentCol ? (r[2] || '').trim() : '';
+            const count = hasParentCol ? Number(r[3]) || 0 : Number(r[2]) || 0;
+            const comments = hasParentCol ? r[4] || '' : r[3] || '';
+            return { level, name, parentName, count, comments };
+          });
+
+        for (const targetLevel of ['YEAR', 'GROUP', 'SUBGROUP'] as const) {
+          const batch = normalized.filter((item) => item.level === targetLevel);
+          if (batch.length === 0) continue;
+          const rowsToInsert = batch.map((item) => {
+            const id = studentIdByName.get(item.name) ?? randomUUID();
+            studentIdByName.set(item.name, id);
+            const parentId = item.parentName ? studentIdByName.get(item.parentName) ?? null : null;
+            return [
+              id,
+              projectId,
+              parentId,
+              item.level,
+              item.name,
+              '',
+              item.count,
+              item.comments,
+            ];
+          });
+          await bulkInsert(
+            client,
+            'student_sets',
+            ['id', 'project_id', 'parent_id', 'level', 'name', 'long_name', 'number_of_students', 'comments'],
+            rowsToInsert,
+            'ON CONFLICT (project_id, name) DO NOTHING'
+          );
+          inserted += rowsToInsert.length;
+        }
+      }
+    } else if (entity === 'activities') {
+      const existingSubjects = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM subjects WHERE project_id = $1`,
+        [projectId]
+      );
+      const subjectIdByName = new Map(existingSubjects.rows.map((s) => [s.name, s.id]));
+      const maxRes = await client.query<{ max_id: number }>(
+        `SELECT COALESCE(MAX(fet_activity_id), 0)::int AS max_id FROM activities WHERE project_id = $1`,
+        [projectId]
+      );
+      let nextFetId = (maxRes.rows[0]?.max_id ?? 0) + 1;
+
+      const missingSubjects = new Map<string, string>();
+      for (const r of dataRows) {
+        const subj = (r[3] || '').trim();
+        if (subj && !subjectIdByName.has(subj) && !missingSubjects.has(subj)) {
+          const id = randomUUID();
+          missingSubjects.set(subj, id);
+          subjectIdByName.set(subj, id);
+        }
+      }
+      if (missingSubjects.size > 0) {
+        await bulkInsert(
+          client,
+          'subjects',
+          ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+          Array.from(missingSubjects.entries()).map(([name, id]) => [id, projectId, name, '', '', '']),
+          'ON CONFLICT (project_id, name) DO NOTHING'
+        );
+      }
+
+      const toInsert: unknown[][] = [];
+      for (const r of dataRows) {
+        const subjectName = (r[3] || '').trim();
+        if (!subjectName) continue;
+        const subjectId = subjectIdByName.get(subjectName) ?? null;
+        const teachers = r[2] ? r[2].split('+').map((s) => s.trim()).filter(Boolean) : [];
+        const activityTags = r[4] ? r[4].split('+').map((s) => s.trim()).filter(Boolean) : [];
+        const students = r[5] ? r[5].split('+').map((s) => s.trim()).filter(Boolean) : [];
+        const rawDuration = (r[6] || '1').trim();
+        const splitDurations = rawDuration.includes('+')
+          ? rawDuration.split('+').map((d) => Math.max(1, Number(d.trim()) || 1))
+          : [Math.max(1, Number(rawDuration) || 1)];
+        const totalDuration =
+          Number(r[7]) || splitDurations.reduce((acc, val) => acc + val, 0);
+        const active = (r[8] || 'true').toLowerCase() !== 'false';
+        const comments = r[9] || '';
+
+        const explicitId = Number(r[0]);
+        const baseGroupId =
+          Number(r[1]) || (Number.isInteger(explicitId) && explicitId > 0 ? explicitId : nextFetId);
+
+        for (let idx = 0; idx < splitDurations.length; idx += 1) {
+          const fetId =
+            idx === 0 && Number.isInteger(explicitId) && explicitId > 0
+              ? explicitId
+              : nextFetId++;
+          if (fetId >= nextFetId) nextFetId = fetId + 1;
+
+          toInsert.push([
+            randomUUID(),
+            projectId,
+            fetId,
+            baseGroupId,
+            subjectId,
+            subjectName,
+            splitDurations[idx],
+            totalDuration,
+            active,
+            null,
+            comments,
+            JSON.stringify(teachers),
+            JSON.stringify(students),
+            JSON.stringify(activityTags),
+          ]);
+        }
+      }
+
       await bulkInsert(
         client,
-        'student_sets',
-        ['id', 'project_id', 'parent_id', 'level', 'name', 'long_name', 'number_of_students', 'comments'],
+        'activities',
+        [
+          'id',
+          'project_id',
+          'fet_activity_id',
+          'activity_group_id',
+          'subject_id',
+          'subject_name',
+          'duration',
+          'total_duration',
+          'active',
+          'number_of_students',
+          'comments',
+          'teachers',
+          'students',
+          'activity_tags',
+        ],
         toInsert,
-        'ON CONFLICT (project_id, name) DO NOTHING'
+        'ON CONFLICT (project_id, fet_activity_id) DO NOTHING'
       );
       inserted = toInsert.length;
     } else {
