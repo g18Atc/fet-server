@@ -753,9 +753,23 @@ export function mapConstraintRow(c: any, includeCreatedAt = true) {
   return includeCreatedAt ? { ...base, createdAt: c.created_at } : base;
 }
 
+export type ProjectSnapshot = NonNullable<Awaited<ReturnType<typeof loadProjectSnapshot>>>;
+
+export interface ExtraFetConstraint {
+  category: 'TIME' | 'SPACE';
+  constraintType: string;
+  payload: Record<string, unknown>;
+  weightPercentage?: number;
+  active?: boolean;
+  comments?: string;
+}
+
 export async function compileProjectToFetXml(
   projectId: string,
-  options: { autoAssignAnyRoomIfUnconstrained?: boolean } = {}
+  options: {
+    autoAssignAnyRoomIfUnconstrained?: boolean;
+    extraConstraints?: ExtraFetConstraint[];
+  } = {}
 ): Promise<string | null> {
   const snap = await loadProjectSnapshot(projectId);
   if (!snap) return null;
@@ -766,7 +780,19 @@ export async function compileProjectToFetXml(
   let hasCompulsoryTime = false;
   let hasCompulsorySpace = false;
 
-  for (const c of snap.constraints) {
+  const allConstraints = [
+    ...snap.constraints,
+    ...(options.extraConstraints ?? []).map((c) => ({
+      category: c.category,
+      constraintType: c.constraintType,
+      weightPercentage: c.weightPercentage ?? 100,
+      payload: c.payload,
+      active: c.active ?? true,
+      comments: c.comments ?? '',
+    })),
+  ];
+
+  for (const c of allConstraints) {
     const entry = {
       Weight_Percentage: c.weightPercentage,
       ...(c.payload && typeof c.payload === 'object' ? c.payload : {}),

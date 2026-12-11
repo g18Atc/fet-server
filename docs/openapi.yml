@@ -1875,6 +1875,89 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /api/jobs/{jobId}/allocations/{allocationId}/validate-move:
+    post:
+      tags: [Jobs & Views]
+      operationId: validateAllocationMove
+      summary: Validate an Interactive Allocation Move Across 6 Clash Categories
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+        - name: allocationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValidateMoveRequest"
+      responses:
+        "200":
+          description: Validation result with violations, warnings, and suggested swap chains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidateMoveResponse"
+        "404":
+          description: Job or allocation not found
+
+  /api/jobs/{jobId}/allocations/{allocationId}/move:
+    post:
+      tags: [Jobs & Views]
+      operationId: commitAllocationMove
+      summary: Commit Validated Move or 2-Way Swap and Invalidate Redis Cache
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+        - name: allocationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitMoveRequest"
+      responses:
+        "200":
+          description: Allocation updated and Redis cache invalidated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "409":
+          description: Move violates scheduling constraints
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidateMoveResponse"
+
+  /api/jobs/{jobId}/resolve-subset:
+    post:
+      tags: [Jobs & Views]
+      operationId: resolveSubset
+      summary: Re-solve Unlocked Activities While Keeping Locked Allocations Pinned
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveSubsetRequest"
+      responses:
+        "202":
+          description: Subset solve job queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveSubsetResponse"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2772,3 +2855,108 @@ components:
         feasibilityWarnings:
           type: array
           items: { type: string }
+
+    ValidateMoveRequest:
+      type: object
+      required: [targetDay, targetHour]
+      properties:
+        targetDay: { type: string }
+        targetHour: { type: string }
+        targetRoom: { type: string, nullable: true }
+        targetRealRooms:
+          type: array
+          items: { type: string }
+
+    CommitMoveRequest:
+      allOf:
+        - $ref: "#/components/schemas/ValidateMoveRequest"
+        - type: object
+          properties:
+            swapWithAllocationId:
+              type: string
+              format: uuid
+
+    MoveViolationDTO:
+      type: object
+      required: [category, severity, message]
+      properties:
+        category:
+          type: string
+          enum:
+            - TEACHER_CLASH
+            - STUDENT_CLASH
+            - ROOM_CLASH
+            - ROOM_CAPACITY
+            - UNAVAILABILITY
+            - INVALID_OR_LOCKED_SLOT
+        severity:
+          type: string
+          enum: [ERROR]
+        message: { type: string }
+        conflictingAllocationId: { type: string, format: uuid }
+        conflictingActivityId: { type: integer }
+        entity: { type: string }
+        day: { type: string }
+        hour: { type: string }
+
+    SuggestedSwapDTO:
+      type: object
+      required: [type, targetDay, targetHour, reason]
+      properties:
+        type:
+          type: string
+          enum: [SWAP, RELOCATE]
+        swapWithAllocationId: { type: string, format: uuid }
+        swapWithActivityId: { type: integer }
+        targetDay: { type: string }
+        targetHour: { type: string }
+        targetRoom: { type: string, nullable: true }
+        reason: { type: string }
+
+    ValidateMoveResponse:
+      type: object
+      required: [valid, computedInMs, violations, warnings, suggestedSwaps]
+      properties:
+        valid: { type: boolean }
+        computedInMs: { type: number }
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/MoveViolationDTO"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/GenericObject"
+        suggestedSwaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/SuggestedSwapDTO"
+        resolvedRoom: { type: string, nullable: true }
+        resolvedRealRooms:
+          type: array
+          items: { type: string }
+        resolvedBuilding: { type: string, nullable: true }
+
+    ResolveSubsetRequest:
+      type: object
+      properties:
+        unlockActivityIds:
+          type: array
+          items: { type: integer }
+        timeLimitSeconds:
+          type: integer
+          minimum: 1
+          maximum: 300
+        randomSeed:
+          $ref: "#/components/schemas/RandomSeed"
+
+    ResolveSubsetResponse:
+      type: object
+      required: [jobId, sourceJobId, projectId, status, pinnedCount, unlockedCount]
+      properties:
+        jobId: { type: string, format: uuid }
+        sourceJobId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        status: { type: string, enum: [PENDING] }
+        pinnedCount: { type: integer }
+        unlockedCount: { type: integer }
