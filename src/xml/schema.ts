@@ -7,6 +7,7 @@ export const JobStatusSchema = z.enum([
   'DONE',
   'FAILED',
   'CANCELLED',
+  'TIMEOUT',
 ]);
 export const FetModeSchema = z.enum(['Official', 'Mornings-Afternoons', 'Block-Planning', 'Terms']);
 
