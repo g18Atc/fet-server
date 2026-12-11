@@ -1233,74 +1233,10 @@ app.get(
       building: r.building_name,
     }));
 
-    // Room occupancy matrix: day -> hour -> rooms[]
-    const occupancy: Record<string, Record<string, string[]>> = {};
-    const usedSlots = new Set<string>();
-    for (const d of days) occupancy[d] = {};
-    for (const d of days) {
-      for (const h of hours) occupancy[d][h] = [];
-    }
-    for (const a of allocs) {
-      if (!a.room) continue;
-      if (!occupancy[a.day]?.[a.hour]) continue;
-      occupancy[a.day][a.hour].push(a.room);
-      usedSlots.add(`${a.day}|${a.hour}|${a.room}`);
-    }
-
-    const totalSlots = days.length * hours.length * Math.max(roomsRes.rows.length, 1);
-    const usedCount = usedSlots.size;
-    const unusedSlots = Math.max(totalSlots - usedCount, 0);
-    const utilizationPercent = totalSlots > 0 ? (usedCount / totalSlots) * 100 : 0;
-
-    // Teacher workload equity
-    const teacherHours: Record<string, number> = {};
-    for (const t of teachers) teacherHours[t] = 0;
-    for (const a of allocs) {
-      for (const t of a.teachers) {
-        teacherHours[t] = (teacherHours[t] ?? 0) + a.duration;
-      }
-    }
-    const hw = Object.values(teacherHours);
-    const teacherCount = hw.length;
-    const meanWorkload = teacherCount > 0 ? hw.reduce((a, b) => a + b, 0) / teacherCount : 0;
-    const varianceWorkload =
-      teacherCount > 0
-        ? hw.reduce((a, b) => a + (b - meanWorkload) ** 2, 0) / teacherCount
-        : 0;
-    const stdDevWorkload = Math.sqrt(varianceWorkload);
-    const cv = meanWorkload > 0 ? stdDevWorkload / meanWorkload : 0;
-    const equityScore = meanWorkload > 0 ? 1 / (1 + cv) : 1;
-
-    // Student gap histograms (gaps in hours between consecutive activities per day)
-    const gapHistogram: Record<number, number> = {};
-    let totalGaps = 0;
-    let gapSum = 0;
-    for (const setName of studentSets) {
-      const setAllocs = allocs.filter((a) => a.students.includes(setName));
-      for (const d of days) {
-        const dayAllocs = setAllocs.filter((a) => a.day === d);
-        dayAllocs.sort((x, y) => (hourIndex[x.hour] ?? 0) - (hourIndex[y.hour] ?? 0));
-        for (let i = 1; i < dayAllocs.length; i++) {
-          const prev = hourIndex[dayAllocs[i - 1].hour] ?? 0;
-          const curr = hourIndex[dayAllocs[i].hour] ?? 0;
-          const gap = curr - prev - dayAllocs[i - 1].duration;
-          if (gap > 0) {
-            gapHistogram[gap] = (gapHistogram[gap] ?? 0) + 1;
-            totalGaps++;
-            gapSum += gap;
-          }
-        }
-      }
-    }
-    const avgGap = totalGaps > 0 ? gapSum / totalGaps : 0;
-
-    // Timetable Quality Index (0-100)
-    const placementComponent = 0.30 * 100;
-    const utilizationComponent = 0.20 * Math.min(utilizationPercent / 100, 1) * 100;
-    const equityComponent = 0.25 * equityScore * 100;
-    const gapComponent = 0.25 * (totalGaps === 0 ? 100 : Math.max(0, 100 - avgGap * 10));
-    let tqi = placementComponent + utilizationComponent + equityComponent + gapComponent;
-    tqi = Math.max(0, Math.min(100, Math.round(tqi)));
+    const occupancy = computeRoomOccupancy(allocs, days, hours, roomsRes.rows.length);
+    const workload = computeTeacherWorkload(allocs, teachers);
+    const gaps = computeStudentGaps(allocs, studentSets, days, hourIndex);
+    const qualityIndex = computeTimetableQualityIndex(occupancy.utilizationPercent, workload.equityScore, gaps.totalGaps, gaps.averageGap);
 
     return res.json({
       jobId,
@@ -1310,30 +1246,121 @@ app.get(
       roomOccupancy: {
         days,
         hours,
-        matrix: occupancy,
-        totalSlots,
-        usedSlots: usedCount,
-        unusedSlots,
-        utilizationPercent: Math.round(utilizationPercent * 100) / 100,
+        matrix: occupancy.matrix,
+        totalSlots: occupancy.totalSlots,
+        usedSlots: occupancy.usedCount,
+        unusedSlots: occupancy.unusedSlots,
+        utilizationPercent: Math.round(occupancy.utilizationPercent * 100) / 100,
       },
       teacherWorkload: {
-        perTeacher: teacherHours,
-        teacherCount,
-        meanWorkload: Math.round(meanWorkload * 100) / 100,
-        varianceWorkload: Math.round(varianceWorkload * 100) / 100,
-        stdDevWorkload: Math.round(stdDevWorkload * 100) / 100,
-        coefficientOfVariation: Math.round(cv * 100) / 100,
-        equityScore: Math.round(equityScore * 100) / 100,
+        perTeacher: workload.perTeacher,
+        teacherCount: workload.teacherCount,
+        meanWorkload: Math.round(workload.meanWorkload * 100) / 100,
+        varianceWorkload: Math.round(workload.varianceWorkload * 100) / 100,
+        stdDevWorkload: Math.round(workload.stdDevWorkload * 100) / 100,
+        coefficientOfVariation: Math.round(workload.cv * 100) / 100,
+        equityScore: Math.round(workload.equityScore * 100) / 100,
       },
       studentGaps: {
-        gapHistogram,
-        totalGaps,
-        averageGap: Math.round(avgGap * 100) / 100,
+        gapHistogram: gaps.gapHistogram,
+        totalGaps: gaps.totalGaps,
+        averageGap: Math.round(gaps.averageGap * 100) / 100,
       },
-      qualityIndex: tqi,
+      qualityIndex,
     });
   })
 );
+
+function computeRoomOccupancy(
+  allocs: { day: string; hour: string; room: string }[],
+  days: string[],
+  hours: string[],
+  roomCount: number
+) {
+  const matrix: Record<string, Record<string, string[]>> = {};
+  const usedSlots = new Set<string>();
+  for (const d of days) {
+    matrix[d] = {};
+    for (const h of hours) matrix[d][h] = [];
+  }
+  for (const a of allocs) {
+    if (!a.room) continue;
+    if (!matrix[a.day]?.[a.hour]) continue;
+    matrix[a.day][a.hour].push(a.room);
+    usedSlots.add(`${a.day}|${a.hour}|${a.room}`);
+  }
+  const totalSlots = days.length * hours.length * Math.max(roomCount, 1);
+  const usedCount = usedSlots.size;
+  const unusedSlots = Math.max(totalSlots - usedCount, 0);
+  const utilizationPercent = totalSlots > 0 ? (usedCount / totalSlots) * 100 : 0;
+  return { matrix, totalSlots, usedCount, unusedSlots, utilizationPercent };
+}
+
+function computeTeacherWorkload(
+  allocs: { teachers: string[]; duration: number }[],
+  teachers: string[]
+) {
+  const perTeacher: Record<string, number> = {};
+  for (const t of teachers) perTeacher[t] = 0;
+  for (const a of allocs) {
+    for (const t of a.teachers) {
+      perTeacher[t] = (perTeacher[t] ?? 0) + a.duration;
+    }
+  }
+  const hw = Object.values(perTeacher);
+  const teacherCount = hw.length;
+  const meanWorkload = teacherCount > 0 ? hw.reduce((a, b) => a + b, 0) / teacherCount : 0;
+  const varianceWorkload =
+    teacherCount > 0 ? hw.reduce((a, b) => a + (b - meanWorkload) ** 2, 0) / teacherCount : 0;
+  const stdDevWorkload = Math.sqrt(varianceWorkload);
+  const cv = meanWorkload > 0 ? stdDevWorkload / meanWorkload : 0;
+  const equityScore = meanWorkload > 0 ? 1 / (1 + cv) : 1;
+  return { perTeacher, teacherCount, meanWorkload, varianceWorkload, stdDevWorkload, cv, equityScore };
+}
+
+function computeStudentGaps(
+  allocs: { day: string; hour: string; students: string[]; duration: number }[],
+  studentSets: string[],
+  days: string[],
+  hourIndex: Record<string, number>
+) {
+  const gapHistogram: Record<number, number> = {};
+  let totalGaps = 0;
+  let gapSum = 0;
+  for (const setName of studentSets) {
+    const setAllocs = allocs.filter((a) => a.students.includes(setName));
+    for (const d of days) {
+      const dayAllocs = setAllocs.filter((a) => a.day === d);
+      dayAllocs.sort((x, y) => (hourIndex[x.hour] ?? 0) - (hourIndex[y.hour] ?? 0));
+      for (let i = 1; i < dayAllocs.length; i++) {
+        const prev = hourIndex[dayAllocs[i - 1].hour] ?? 0;
+        const curr = hourIndex[dayAllocs[i].hour] ?? 0;
+        const gap = curr - prev - dayAllocs[i - 1].duration;
+        if (gap > 0) {
+          gapHistogram[gap] = (gapHistogram[gap] ?? 0) + 1;
+          totalGaps++;
+          gapSum += gap;
+        }
+      }
+    }
+  }
+  const averageGap = totalGaps > 0 ? gapSum / totalGaps : 0;
+  return { gapHistogram, totalGaps, averageGap };
+}
+
+function computeTimetableQualityIndex(
+  utilizationPercent: number,
+  equityScore: number,
+  totalGaps: number,
+  averageGap: number
+): number {
+  const placementComponent = 0.30 * 100;
+  const utilizationComponent = 0.20 * Math.min(utilizationPercent / 100, 1) * 100;
+  const equityComponent = 0.25 * equityScore * 100;
+  const gapComponent = 0.25 * (totalGaps === 0 ? 100 : Math.max(0, 100 - averageGap * 10));
+  let tqi = placementComponent + utilizationComponent + equityComponent + gapComponent;
+  return Math.max(0, Math.min(100, Math.round(tqi)));
+}
 
 const LockBodySchema = z.object({
   activityIds: z.array(z.number().int().positive()).optional(),
