@@ -704,6 +704,155 @@ registerEntityCrudRoutes({
   ],
 });
 
+const DivideYearBodySchema = z
+  .object({
+    yearId: z.string().uuid().optional(),
+    yearName: z.string().trim().min(1).optional(),
+    categories: z
+      .array(
+        z.object({
+          name: z.string().trim().optional(),
+          divisions: z.array(z.string().trim().min(1)).min(1),
+        })
+      )
+      .min(1)
+      .max(4),
+    separator: z.string().max(10).default('-'),
+    replaceExisting: z.boolean().default(false),
+  })
+  .refine((v) => Boolean(v.yearId || v.yearName), {
+    message: 'Either yearId or yearName is required',
+  });
+
+function cartesianProduct(lists: string[][]): string[][] {
+  return lists.reduce<string[][]>(
+    (acc, list) => acc.flatMap((prefix) => list.map((item) => [...prefix, item])),
+    [[]]
+  );
+}
+
+entitiesRouter.post(
+  '/api/projects/:projectId/students/divide-year',
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const body = parseBody(DivideYearBodySchema, req.body, res);
+    if (!body) return;
+
+    const yearRes = await pool.query(
+      body.yearId
+        ? `SELECT * FROM student_sets WHERE project_id = $1 AND id = $2 AND level = 'YEAR'`
+        : `SELECT * FROM student_sets WHERE project_id = $1 AND name = $2 AND level = 'YEAR'`,
+      [project.id, body.yearId ?? body.yearName]
+    );
+    if (yearRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Year student set not found' });
+    }
+    const yearRow = yearRes.rows[0];
+    const totalStudents = Number(yearRow.number_of_students) || 0;
+    const sep = body.separator;
+
+    const result = await withTransaction(async (client) => {
+      if (body.replaceExisting) {
+        await client.query(
+          `DELETE FROM student_sets
+           WHERE project_id = $1
+             AND level = 'SUBGROUP'
+             AND parent_id IN (
+               SELECT id FROM student_sets WHERE project_id = $1 AND parent_id = $2 AND level = 'GROUP'
+             )`,
+          [project.id, yearRow.id]
+        );
+        await client.query(
+          `DELETE FROM student_sets WHERE project_id = $1 AND parent_id = $2 AND level = 'GROUP'`,
+          [project.id, yearRow.id]
+        );
+      }
+
+      const createdGroups: ReturnType<typeof mapStudentRow>[] = [];
+      const createdSubgroups: ReturnType<typeof mapStudentRow>[] = [];
+      const groupIdByName = new Map<string, string>();
+      const seenGroupNames = new Set<string>();
+
+      for (const category of body.categories) {
+        const divCount = category.divisions.length;
+        const perGroupCount = divCount > 0 ? Math.floor(totalStudents / divCount) : 0;
+        for (const div of category.divisions) {
+          const groupName = `${yearRow.name}${sep}${div}`;
+          if (seenGroupNames.has(groupName)) continue;
+          seenGroupNames.add(groupName);
+
+          const groupId = randomUUID();
+          const ins = await client.query(
+            `INSERT INTO student_sets (id, project_id, parent_id, level, name, long_name, number_of_students, comments)
+             VALUES ($1, $2, $3, 'GROUP', $4, $5, $6, $7)
+             ON CONFLICT (project_id, name) DO NOTHING
+             RETURNING *`,
+            [groupId, project.id, yearRow.id, groupName, '', perGroupCount, '']
+          );
+          if (ins.rows.length > 0) {
+            const mapped = mapStudentRow(ins.rows[0]);
+            createdGroups.push(mapped);
+            groupIdByName.set(groupName, ins.rows[0].id);
+          } else {
+            const existing = await client.query(
+              `SELECT id FROM student_sets WHERE project_id = $1 AND name = $2`,
+              [project.id, groupName]
+            );
+            if (existing.rows[0]) {
+              groupIdByName.set(groupName, existing.rows[0].id);
+            }
+          }
+        }
+      }
+
+      if (body.categories.length >= 2) {
+        const combos = cartesianProduct(body.categories.map((c) => c.divisions));
+        const perSubgroupCount = combos.length > 0 ? Math.floor(totalStudents / combos.length) : 0;
+        for (const combo of combos) {
+          const parentGroupName = `${yearRow.name}${sep}${combo[0]}`;
+          const parentGroupId = groupIdByName.get(parentGroupName) ?? null;
+          if (!parentGroupId) continue;
+
+          const subgroupName = `${yearRow.name}${sep}${combo.join(sep)}`;
+          const ins = await client.query(
+            `INSERT INTO student_sets (id, project_id, parent_id, level, name, long_name, number_of_students, comments)
+             VALUES ($1, $2, $3, 'SUBGROUP', $4, $5, $6, $7)
+             ON CONFLICT (project_id, name) DO NOTHING
+             RETURNING *`,
+            [randomUUID(), project.id, parentGroupId, subgroupName, '', perSubgroupCount, '']
+          );
+          if (ins.rows.length > 0) {
+            createdSubgroups.push(mapStudentRow(ins.rows[0]));
+          }
+        }
+      }
+
+      const allRes = await client.query(
+        `SELECT * FROM student_sets WHERE project_id = $1 ORDER BY level ASC, name ASC`,
+        [project.id]
+      );
+
+      return {
+        createdGroups,
+        createdSubgroups,
+        tree: buildStudentTree(allRes.rows),
+      };
+    });
+
+    return res.status(201).json({
+      projectId: project.id,
+      yearId: yearRow.id,
+      yearName: yearRow.name,
+      createdGroupCount: result.createdGroups.length,
+      createdSubgroupCount: result.createdSubgroups.length,
+      groups: result.createdGroups,
+      subgroups: result.createdSubgroups,
+      tree: result.tree,
+    });
+  })
+);
+
 // --- ACTIVITIES & SPLIT SUBACTIVITIES ---
 
 entitiesRouter.get(
