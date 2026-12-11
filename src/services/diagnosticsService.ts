@@ -709,7 +709,7 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
     const assignedHours = acc.directHours + acc.inheritedHours;
     const unavailable = new Set<string>([...breakSlots, ...(studentUnavailable.get(st.name) ?? [])]);
     const effectiveAvailableSlots = Math.max(0, totalWeeklySlots - unavailable.size);
-    const inheritedFrom = Array.from(acc.inheritedFrom).sort();
+    const inheritedFrom = Array.from(acc.inheritedFrom).sort((a, b) => a.localeCompare(b));
 
     if (totalWeeklySlots > 0 && assignedHours > effectiveAvailableSlots) {
       const inheritedNote =
