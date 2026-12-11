@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
 import { mapConstraintRow } from '../services/projectService';
+import { validateConstraintPayload } from '../services/constraintCatalog';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -11,6 +12,22 @@ import {
   registerProjectDeleteRoute,
   requireProject,
 } from './utils';
+
+function rejectInvalidConstraintPayload(
+  res: import('express').Response,
+  constraintType: string,
+  category: 'TIME' | 'SPACE',
+  payload: Record<string, unknown>
+): boolean {
+  const payloadCheck = validateConstraintPayload(constraintType, category, payload);
+  if (payloadCheck.ok) return false;
+  res.status(400).json({
+    error: payloadCheck.error,
+    expectedFields: payloadCheck.expectedFields,
+    details: payloadCheck.details,
+  });
+  return true;
+}
 
 export const constraintsRouter = Router();
 
@@ -74,6 +91,7 @@ constraintsRouter.post(
     if (!project) return;
     const body = parseBody(CreateConstraintSchema, req.body, res);
     if (!body) return;
+    if (rejectInvalidConstraintPayload(res, body.constraintType, body.category, body.payload)) return;
 
     const { rows } = await pool.query(
       `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
@@ -104,6 +122,24 @@ constraintsRouter.patch(
     if (!constraintId) return;
     const body = parseBody(UpdateConstraintSchema, req.body, res);
     if (!body) return;
+
+    if (body.payload !== undefined) {
+      const existing = await pool.query<{ category: 'TIME' | 'SPACE'; constraint_type: string }>(
+        `SELECT category, constraint_type FROM constraints WHERE id = $1 AND project_id = $2`,
+        [constraintId, project.id]
+      );
+      if (existing.rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
+      if (
+        rejectInvalidConstraintPayload(
+          res,
+          existing.rows[0].constraint_type,
+          existing.rows[0].category,
+          body.payload
+        )
+      ) {
+        return;
+      }
+    }
 
     const { rows } = await pool.query(
       `UPDATE constraints
