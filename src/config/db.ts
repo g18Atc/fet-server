@@ -32,6 +32,19 @@ export async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS project_revisions (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      revision_number INT NOT NULL,
+      snapshot JSONB NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'manual',
+      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_project_revisions_project ON project_revisions (project_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_project_revisions_project_rev ON project_revisions (project_id, revision_number);
+
     CREATE TABLE IF NOT EXISTS project_days (
       id UUID PRIMARY KEY,
       project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

@@ -177,6 +177,7 @@ export async function ingestFetXmlToDb(params: {
   source?: string;
   overwriteBySlug?: boolean;
   organizationId?: string | null;
+  createdBy?: string | null;
 }) {
   const imported = parseFetInputXml(params.fetXml);
   const projectName = params.name || imported.institutionName || 'Untitled FET Institution';
@@ -193,6 +194,10 @@ export async function ingestFetXmlToDb(params: {
     if (existing.rows.length > 0) {
       if (params.overwriteBySlug) {
         projectId = existing.rows[0].id;
+        await captureProjectRevision(projectId, {
+          reason: 'pre-import',
+          createdBy: params.createdBy ?? null,
+        });
         await client.query(`DELETE FROM project_days WHERE project_id = $1`, [projectId]);
         await client.query(`DELETE FROM project_hours WHERE project_id = $1`, [projectId]);
         await client.query(`DELETE FROM rooms WHERE project_id = $1`, [projectId]);
@@ -550,6 +555,7 @@ export async function ingestPayloadJsonToDb(params: {
   source?: string;
   overwriteBySlug?: boolean;
   organizationId?: string | null;
+  createdBy?: string | null;
 }) {
   const fetXml = buildFetXml(params.payload);
   return ingestFetXmlToDb({
@@ -559,6 +565,7 @@ export async function ingestPayloadJsonToDb(params: {
     source: params.source ?? 'json-api',
     overwriteBySlug: params.overwriteBySlug,
     organizationId: params.organizationId ?? null,
+    createdBy: params.createdBy ?? null,
   });
 }
 
@@ -1614,4 +1621,332 @@ export async function persistSolvedAllocations(
   } finally {
     client.release();
   }
+}
+
+export interface ProjectRevision {
+  id: string;
+  projectId: string;
+  revisionNumber: number;
+  reason: string;
+  createdBy: string | null;
+  createdAt: Date;
+}
+
+export interface ProjectRevisionOpts {
+  reason?: string;
+  createdBy?: string | null;
+}
+
+export async function createProjectRevision(
+  projectId: string,
+  snapshot: ProjectSnapshot,
+  opts: ProjectRevisionOpts = {}
+): Promise<{ id: string; revisionNumber: number } | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: maxRows } = await client.query<{ max_rev: number }>(
+      `SELECT COALESCE(MAX(revision_number), 0)::int AS max_rev FROM project_revisions WHERE project_id = $1`,
+      [projectId]
+    );
+    const revisionNumber = (maxRows[0]?.max_rev ?? 0) + 1;
+    const id = randomUUID();
+    const insertRes = await client.query<{ id: string; revision_number: number }>(
+      `INSERT INTO project_revisions (id, project_id, revision_number, snapshot, reason, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       RETURNING id, revision_number`,
+      [id, projectId, revisionNumber, JSON.stringify(snapshot), opts.reason ?? 'manual', opts.createdBy ?? null]
+    );
+    await client.query('COMMIT');
+    return { id: insertRes.rows[0].id, revisionNumber: insertRes.rows[0].revision_number };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function captureProjectRevision(
+  projectId: string,
+  opts: { reason: string; createdBy?: string | null }
+): Promise<{ id: string; revisionNumber: number } | null> {
+  const snap = await loadProjectSnapshot(projectId);
+  if (!snap) return null;
+  return createProjectRevision(projectId, snap, { reason: opts.reason, createdBy: opts.createdBy ?? null });
+}
+
+export async function listProjectRevisions(projectId: string): Promise<ProjectRevision[]> {
+  const { rows } = await pool.query<ProjectRevisionRow>(
+    `SELECT id, project_id, revision_number, reason, created_by, created_at
+     FROM project_revisions
+     WHERE project_id = $1
+     ORDER BY revision_number DESC, created_at DESC`,
+    [projectId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    projectId: r.project_id,
+    revisionNumber: r.revision_number,
+    reason: r.reason,
+    createdBy: r.created_by,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function getProjectRevision(revisionId: string): Promise<{
+  id: string;
+  projectId: string;
+  revisionNumber: number;
+  reason: string;
+  createdBy: string | null;
+  createdAt: Date;
+  snapshot: ProjectSnapshot;
+} | null> {
+  const { rows } = await pool.query<{ snapshot: ProjectSnapshot } & ProjectRevisionRow>(
+    `SELECT id, project_id, revision_number, reason, created_by, created_at, snapshot
+     FROM project_revisions WHERE id = $1`,
+    [revisionId]
+  );
+  if (rows.length === 0) return null;
+  const r = rows[0];
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    revisionNumber: r.revision_number,
+    reason: r.reason,
+    createdBy: r.created_by,
+    createdAt: r.created_at,
+    snapshot: r.snapshot,
+  };
+}
+
+export async function restoreProjectRevision(
+  projectId: string,
+  revisionId: string,
+  restoredBy: string | null
+): Promise<{
+  revisionId: string;
+  revisionNumber: number;
+  replacedEntities: string[];
+} | null> {
+  const revision = await getProjectRevision(revisionId);
+  if (!revision || revision.projectId !== projectId) return null;
+
+  const snap: ProjectSnapshot = revision.snapshot;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    await client.query(`DELETE FROM constraints WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM activities WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM student_sets WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM teachers WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM activity_tags WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM subjects WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM rooms WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM buildings WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM project_hours WHERE project_id = $1`, [projectId]);
+    await client.query(`DELETE FROM project_days WHERE project_id = $1`, [projectId]);
+
+    await bulkInsert(
+      client,
+      'project_days',
+      ['id', 'project_id', 'sort_order', 'name', 'long_name'],
+      snap.days.map((d) => [d.id, projectId, d.sortOrder, d.name, d.longName ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'project_hours',
+      ['id', 'project_id', 'sort_order', 'name', 'long_name'],
+      snap.hours.map((h) => [h.id, projectId, h.sortOrder, h.name, h.longName ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'buildings',
+      ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+      snap.buildings.map((b) => [b.id, projectId, b.name, b.longName ?? '', b.code ?? '', b.comments ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'rooms',
+      ['id', 'project_id', 'building_id', 'building_name', 'name', 'long_name', 'code', 'capacity', 'is_virtual', 'sets_of_real_rooms', 'comments'],
+      snap.rooms.map((r) => [r.id, projectId, r.buildingId ?? null, r.buildingName ?? '', r.name, r.longName ?? '', r.code ?? '', r.capacity ?? 30, Boolean(r.virtual), JSON.stringify(r.setsOfRealRooms ?? []), r.comments ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'subjects',
+      ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+      snap.subjects.map((s) => [s.id, projectId, s.name, s.longName ?? '', s.code ?? '', s.comments ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'activity_tags',
+      ['id', 'project_id', 'name', 'long_name', 'printable', 'comments'],
+      snap.activityTags.map((t) => [t.id, projectId, t.name, t.longName ?? '', Boolean(t.printable), t.comments ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'teachers',
+      ['id', 'project_id', 'name', 'long_name', 'code', 'target_number_of_hours', 'qualified_subjects', 'comments'],
+      snap.teachers.map((t) => [t.id, projectId, t.name, t.longName ?? '', t.code ?? '', t.targetNumberOfHours ?? 0, JSON.stringify(t.qualifiedSubjects ?? []), t.comments ?? ''])
+    );
+
+    const studentCols = ['id', 'project_id', 'parent_id', 'level', 'name', 'long_name', 'number_of_students', 'comments'];
+    const years = snap.studentSets.filter((s) => s.level === 'YEAR');
+    const groups = snap.studentSets.filter((s) => s.level === 'GROUP');
+    const subgroups = snap.studentSets.filter((s) => s.level === 'SUBGROUP');
+    await bulkInsert(client, 'student_sets', studentCols, years.map((s) => [s.id, projectId, s.parentId ?? null, s.level, s.name, s.longName ?? '', s.numberOfStudents ?? 0, s.comments ?? '']));
+    await bulkInsert(client, 'student_sets', studentCols, groups.map((s) => [s.id, projectId, s.parentId ?? null, s.level, s.name, s.longName ?? '', s.numberOfStudents ?? 0, s.comments ?? '']));
+    await bulkInsert(client, 'student_sets', studentCols, subgroups.map((s) => [s.id, projectId, s.parentId ?? null, s.level, s.name, s.longName ?? '', s.numberOfStudents ?? 0, s.comments ?? '']));
+
+    await bulkInsert(
+      client,
+      'activities',
+      ['id', 'project_id', 'fet_activity_id', 'activity_group_id', 'subject_name', 'teachers', 'students', 'activity_tags', 'duration', 'total_duration', 'number_of_students', 'active', 'comments'],
+      snap.activities.map((a) => [a.id, projectId, a.fetActivityId, a.activityGroupId ?? 0, a.subject, JSON.stringify(a.teachers ?? []), JSON.stringify(a.students ?? []), JSON.stringify(a.activityTags ?? []), a.duration ?? 1, a.totalDuration ?? a.duration ?? 1, a.numberOfStudents ?? null, Boolean(a.active ?? true), a.comments ?? ''])
+    );
+    await bulkInsert(
+      client,
+      'constraints',
+      ['id', 'project_id', 'category', 'constraint_type', 'weight_percentage', 'active', 'payload', 'comments', 'created_at'],
+      snap.constraints.map((c) => [c.id, projectId, c.category, c.constraintType, c.weightPercentage ?? 100, c.active ?? true, JSON.stringify(c.payload ?? {}), c.comments ?? '', (c as { createdAt?: Date }).createdAt ?? new Date()])
+    );
+
+    await client.query(`UPDATE projects SET updated_at = NOW() WHERE id = $1`, [projectId]);
+
+    await client.query('COMMIT');
+    return {
+      revisionId: revision.id,
+      revisionNumber: revision.revisionNumber,
+      replacedEntities: ['days', 'hours', 'buildings', 'rooms', 'subjects', 'activityTags', 'teachers', 'studentSets', 'activities', 'constraints'],
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export interface CloneProjectParams {
+  sourceProjectId: string;
+  name: string;
+  slug: string;
+  organizationId: string | null;
+  carryOverBuildings: boolean;
+  carryOverRooms: boolean;
+  carryOverTeachers: boolean;
+  carryOverBaseRules: boolean;
+}
+
+export async function cloneProject(params: CloneProjectParams): Promise<{
+  project: { id: string; slug: string; name: string; mode: string; fetVersion: string; comments: string; source: string; organizationId: string | null };
+  copied: { buildings: number; rooms: number; teachers: number; constraints: number };
+}> {
+  const source = await resolveProject(params.sourceProjectId);
+  if (!source) throw new Error('Source project not found');
+
+  const newProjectId = randomUUID();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO projects (id, slug, name, mode, fet_version, comments, source, organization_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+       RETURNING id`,
+      [newProjectId, params.slug, params.name, source.mode, source.fet_version, '', 'clone', params.organizationId]
+    );
+
+    let buildingsCount = 0;
+    let roomsCount = 0;
+    let teachersCount = 0;
+    let constraintsCount = 0;
+
+    const buildingIdByOldId = new Map<string, string>();
+
+    if (params.carryOverBuildings) {
+      const { rows: buildings } = await client.query<{ id: string; name: string; long_name: string; code: string; comments: string }>(
+        `SELECT id, name, long_name, code, comments FROM buildings WHERE project_id = $1 ORDER BY name`,
+        [params.sourceProjectId]
+      );
+      const rows: unknown[][] = [];
+      for (const b of buildings) {
+        const newId = randomUUID();
+        buildingIdByOldId.set(b.id, newId);
+        rows.push([newId, newProjectId, b.name, b.long_name, b.code, b.comments]);
+        buildingsCount += 1;
+      }
+      if (rows.length > 0) {
+        await bulkInsert(client, 'buildings', ['id', 'project_id', 'name', 'long_name', 'code', 'comments'], rows);
+      }
+    }
+
+    if (params.carryOverRooms) {
+      const { rows: rooms } = await client.query<{ id: string; building_id: string | null; building_name: string; name: string; long_name: string; code: string; capacity: number; is_virtual: boolean; sets_of_real_rooms: unknown; comments: string }>(
+        `SELECT id, building_id, building_name, name, long_name, code, capacity, is_virtual, sets_of_real_rooms, comments FROM rooms WHERE project_id = $1 ORDER BY name`,
+        [params.sourceProjectId]
+      );
+      const rows: unknown[][] = [];
+      for (const r of rooms) {
+        const newId = randomUUID();
+        rows.push([newId, newProjectId, r.building_id ? buildingIdByOldId.get(r.building_id) ?? null : null, r.building_name, r.name, r.long_name, r.code, r.capacity ?? 30, Boolean(r.is_virtual), JSON.stringify(r.sets_of_real_rooms ?? []), r.comments]);
+        roomsCount += 1;
+      }
+      if (rows.length > 0) {
+        await bulkInsert(client, 'rooms', ['id', 'project_id', 'building_id', 'building_name', 'name', 'long_name', 'code', 'capacity', 'is_virtual', 'sets_of_real_rooms', 'comments'], rows);
+      }
+    }
+
+    if (params.carryOverTeachers) {
+      const { rows: teachers } = await client.query<{ id: string; name: string; long_name: string; code: string; target_number_of_hours: number; qualified_subjects: unknown; comments: string }>(
+        `SELECT id, name, long_name, code, target_number_of_hours, qualified_subjects, comments FROM teachers WHERE project_id = $1 ORDER BY name`,
+        [params.sourceProjectId]
+      );
+      const rows: unknown[][] = [];
+      for (const t of teachers) {
+        rows.push([randomUUID(), newProjectId, t.name, t.long_name, t.code, t.target_number_of_hours ?? 0, JSON.stringify(t.qualified_subjects ?? []), t.comments]);
+        teachersCount += 1;
+      }
+      if (rows.length > 0) {
+        await bulkInsert(client, 'teachers', ['id', 'project_id', 'name', 'long_name', 'code', 'target_number_of_hours', 'qualified_subjects', 'comments'], rows);
+      }
+    }
+
+    if (params.carryOverBaseRules) {
+      const { rows: constraints } = await client.query<{ id: string; category: string; constraint_type: string; weight_percentage: number; active: boolean; payload: unknown; comments: string; created_at: Date }>(
+        `SELECT id, category, constraint_type, weight_percentage, active, payload, comments, created_at FROM constraints WHERE project_id = $1 ORDER BY category, constraint_type, created_at`,
+        [params.sourceProjectId]
+      );
+      const rows: unknown[][] = [];
+      for (const c of constraints) {
+        rows.push([randomUUID(), newProjectId, c.category, c.constraint_type, c.weight_percentage ?? 100, c.active ?? true, JSON.stringify(c.payload ?? {}), c.comments, c.created_at ?? new Date()]);
+        constraintsCount += 1;
+      }
+      if (rows.length > 0) {
+        await bulkInsert(client, 'constraints', ['id', 'project_id', 'category', 'constraint_type', 'weight_percentage', 'active', 'payload', 'comments', 'created_at'], rows);
+      }
+    }
+
+    await client.query('COMMIT');
+    return {
+      project: { id: newProjectId, slug: params.slug, name: params.name, mode: source.mode, fetVersion: source.fet_version, comments: '', source: 'clone', organizationId: params.organizationId },
+      copied: { buildings: buildingsCount, rooms: roomsCount, teachers: teachersCount, constraints: constraintsCount },
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+interface ProjectRevisionRow {
+  id: string;
+  project_id: string;
+  revision_number: number;
+  reason: string;
+  created_by: string | null;
+  created_at: Date;
 }

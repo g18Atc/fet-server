@@ -195,6 +195,9 @@ GET | /api/projects/:projectId/diagnostics | Pre-solve feasibility diagnostics (
 POST | /api/projects/:projectId/generate | Generate single or multiple timetable variants from Neon DB
 GET | /api/projects/:projectId/jobs | List solver jobs for a project
 GET | /api/projects/:projectId/timetable/latest | Get latest solved timetable for a project
+GET | /api/projects/:projectId/revisions | List project revision snapshots
+POST | /api/projects/:projectId/revisions/:revId/restore | Restore a project revision atomically
+POST | /api/projects/:projectId/clone | Clone project carrying over selected master data
 GET/PUT | /api/projects/:projectId/days | List or replace ordered days
 GET/PUT | /api/projects/:projectId/hours | List or replace ordered hours
 CRUD | /api/projects/:projectId/buildings | Manage campus buildings
