@@ -5,6 +5,7 @@ import { pool } from '../config/db';
 import {
   compileProjectToFetXml,
   exportProjectCsv,
+  getProjectDiagnostics,
   getProjectStatistics,
   importCsvIntoProject,
   ingestFetXmlToDb,
@@ -463,6 +464,18 @@ projectsRouter.get(
 
     const stats = await getProjectStatistics(project.id);
     return res.json(stats);
+  })
+);
+
+// Pre-solve feasibility diagnostics (hard blockers & warnings)
+projectsRouter.get(
+  '/api/projects/:projectId/diagnostics',
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const diagnostics = await getProjectDiagnostics(project.id);
+    return res.json(diagnostics);
   })
 );
 

@@ -40,7 +40,8 @@ export interface SnapshotRoom {
 }
 
 export interface SnapshotActivity {
-  activityId: number;
+  fetActivityId?: number | null;
+  activityId?: number | null;
   subject: string;
   teachers: unknown;
   students: unknown;
@@ -240,8 +241,9 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
     }
   }
 
+  const getActivityId = (act: SnapshotActivity): number => Number(act.fetActivityId ?? act.activityId ?? 0);
   const activeActivities = snap.activities.filter((a) => a.active);
-  const activityIdSet = new Set(snap.activities.map((a) => a.activityId));
+  const activityIdSet = new Set(snap.activities.map((a) => getActivityId(a)).filter((id) => id > 0));
   const totalWeeklySlots = snap.days.length * snap.hours.length;
 
   // 1. Calendar & baseline blockers
@@ -480,6 +482,7 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
   let totalTeachingHours = 0;
 
   for (const act of activeActivities) {
+    const actId = getActivityId(act);
     totalTeachingHours += act.duration;
 
     if (snap.hours.length > 0 && act.duration > snap.hours.length) {
@@ -487,8 +490,8 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
         code: 'ACTIVITY_DURATION_EXCEEDS_DAY',
         category: 'ACTIVITY',
         severity: 'ERROR',
-        activityId: act.activityId,
-        message: `Activity ${act.activityId} (${act.subject}) duration ${act.duration}h exceeds ${snap.hours.length} hours per day.`,
+        activityId: actId,
+        message: `Activity ${actId} (${act.subject}) duration ${act.duration}h exceeds ${snap.hours.length} hours per day.`,
       });
     }
 
@@ -497,10 +500,10 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
         code: 'DANGLING_ACTIVITY_SUBJECT',
         category: 'DANGLING_REFERENCE',
         severity: 'ERROR',
-        activityId: act.activityId,
+        activityId: actId,
         entityType: 'subject',
         entityName: act.subject,
-        message: `Activity ${act.activityId} references unknown subject "${act.subject}".`,
+        message: `Activity ${actId} references unknown subject "${act.subject}".`,
       });
     }
 
@@ -511,10 +514,10 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
           code: 'DANGLING_ACTIVITY_TEACHER',
           category: 'DANGLING_REFERENCE',
           severity: 'ERROR',
-          activityId: act.activityId,
+          activityId: actId,
           entityType: 'teacher',
           entityName: tName,
-          message: `Activity ${act.activityId} references unknown teacher "${tName}".`,
+          message: `Activity ${actId} references unknown teacher "${tName}".`,
         });
       }
       const th = teacherHours.get(tName) ?? { hours: 0, activities: 0, subjects: new Set() };
@@ -531,10 +534,10 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
           code: 'DANGLING_ACTIVITY_TAG',
           category: 'DANGLING_REFERENCE',
           severity: 'ERROR',
-          activityId: act.activityId,
+          activityId: actId,
           entityType: 'activityTag',
           entityName: tag,
-          message: `Activity ${act.activityId} references unknown tag "${tag}".`,
+          message: `Activity ${actId} references unknown tag "${tag}".`,
         });
       }
     }
@@ -550,10 +553,10 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
           code: 'DANGLING_ACTIVITY_STUDENT',
           category: 'DANGLING_REFERENCE',
           severity: 'ERROR',
-          activityId: act.activityId,
+          activityId: actId,
           entityType: 'student',
           entityName: stName,
-          message: `Activity ${act.activityId} references unknown student set "${stName}".`,
+          message: `Activity ${actId} references unknown student set "${stName}".`,
         });
         continue;
       }
@@ -583,7 +586,7 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
 
     if (cohortSize > 0 && realRooms.length > 0) {
       let eligibleSpec: { rooms: string[]; hard: boolean } | null =
-        activityPreferredRooms.get(act.activityId) ?? null;
+        activityPreferredRooms.get(actId) ?? null;
       if (!eligibleSpec) {
         for (const tag of actTags) {
           if (tagPreferredRooms.has(tag)) {
@@ -627,10 +630,10 @@ export function runProjectDiagnostics(snap: DiagnosticsSnapshot): DiagnosticsRes
             code: 'ROOM_CAPACITY_EXCEEDED',
             category: 'ROOM_CAPACITY',
             severity: !eligibleSpec || eligibleSpec.hard ? 'ERROR' : 'WARNING',
-            activityId: act.activityId,
+            activityId: actId,
             entityType: 'activity',
             entityName: act.subject,
-            message: `Activity ${act.activityId} (${act.subject}) has cohort size ${cohortSize} exceeding max eligible room capacity (${maxCapacity}).`,
+            message: `Activity ${actId} (${act.subject}) has cohort size ${cohortSize} exceeding max eligible room capacity (${maxCapacity}).`,
             details: { cohortSize, maxCapacity, eligibleRooms: candidateRoomNames },
           });
         }

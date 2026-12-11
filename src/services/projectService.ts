@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { XMLBuilder } from 'fast-xml-parser';
 import { PoolClient } from 'pg';
 import { pool } from '../config/db';
+import { runProjectDiagnostics } from './diagnosticsService';
 import { parseFetInputXml } from '../xml/fetImporter';
 import type { ScheduledSlot } from '../xml/fetParser';
 import { buildFetXml } from '../xml/fetSerializer';
@@ -953,95 +954,29 @@ export async function compileProjectToFetXml(
   return xmlBuilder.build(fetObject);
 }
 
+export async function getProjectDiagnostics(projectId: string) {
+  const snap = await loadProjectSnapshot(projectId);
+  if (!snap) return null;
+  return runProjectDiagnostics(snap);
+}
+
 export async function getProjectStatistics(projectId: string) {
   const snap = await loadProjectSnapshot(projectId);
   if (!snap) return null;
 
-  const totalWeeklySlots = snap.days.length * snap.hours.length;
+  const diagnostics = runProjectDiagnostics(snap);
   const activeActivities = snap.activities.filter((a) => a.active);
-
-  const teacherHours = new Map<string, { hours: number; activities: number; subjects: Set<string> }>();
   const subjectHours = new Map<string, { hours: number; activities: number }>();
-  const studentHours = new Map<string, { hours: number; activities: number }>();
 
-  for (const t of snap.teachers) {
-    teacherHours.set(t.name, { hours: 0, activities: 0, subjects: new Set() });
-  }
   for (const s of snap.subjects) {
     subjectHours.set(s.name, { hours: 0, activities: 0 });
   }
-  for (const st of snap.studentSets) {
-    studentHours.set(st.name, { hours: 0, activities: 0 });
-  }
-
   for (const act of activeActivities) {
     const sh = subjectHours.get(act.subject) ?? { hours: 0, activities: 0 };
     sh.hours += act.duration;
     sh.activities += 1;
     subjectHours.set(act.subject, sh);
-
-    for (const tName of act.teachers as string[]) {
-      const th = teacherHours.get(tName) ?? { hours: 0, activities: 0, subjects: new Set<string>() };
-      th.hours += act.duration;
-      th.activities += 1;
-      th.subjects.add(act.subject);
-      teacherHours.set(tName, th);
-    }
-
-    for (const stName of act.students as string[]) {
-      const sth = studentHours.get(stName) ?? { hours: 0, activities: 0 };
-      sth.hours += act.duration;
-      sth.activities += 1;
-      studentHours.set(stName, sth);
-    }
   }
-
-  const feasibilityWarnings: string[] = [];
-  if (snap.days.length === 0) feasibilityWarnings.push('No days defined');
-  if (snap.hours.length === 0) feasibilityWarnings.push('No hours defined');
-  if (snap.rooms.length === 0) feasibilityWarnings.push('No rooms defined');
-  if (activeActivities.length === 0) feasibilityWarnings.push('No active activities defined');
-
-  const qualificationAudit: { teacher: string; unqualifiedSubject: string }[] = [];
-  const teacherStats = snap.teachers.map((t) => {
-    const stat = teacherHours.get(t.name) ?? { hours: 0, activities: 0, subjects: new Set<string>() };
-    const qualSet = new Set<string>(Array.isArray(t.qualifiedSubjects) ? t.qualifiedSubjects : []);
-    if (qualSet.size > 0) {
-      for (const subj of stat.subjects) {
-        if (!qualSet.has(subj)) {
-          qualificationAudit.push({ teacher: t.name, unqualifiedSubject: subj });
-        }
-      }
-    }
-    if (totalWeeklySlots > 0 && stat.hours > totalWeeklySlots) {
-      feasibilityWarnings.push(
-        `Teacher "${t.name}" assigned ${stat.hours}h > ${totalWeeklySlots} total weekly slots`
-      );
-    }
-    return {
-      name: t.name,
-      assignedHours: stat.hours,
-      targetNumberOfHours: t.targetNumberOfHours,
-      deltaFromTarget: t.targetNumberOfHours > 0 ? stat.hours - t.targetNumberOfHours : null,
-      activitiesCount: stat.activities,
-    };
-  });
-
-  const studentStats = snap.studentSets.map((st) => {
-    const stat = studentHours.get(st.name) ?? { hours: 0, activities: 0 };
-    if (totalWeeklySlots > 0 && stat.hours > totalWeeklySlots) {
-      feasibilityWarnings.push(
-        `Student set "${st.name}" assigned ${stat.hours}h > ${totalWeeklySlots} total weekly slots`
-      );
-    }
-    return {
-      name: st.name,
-      level: st.level,
-      numberOfStudents: st.numberOfStudents,
-      assignedHours: stat.hours,
-      activitiesCount: stat.activities,
-    };
-  });
 
   const subjectStats = Array.from(subjectHours.entries()).map(([name, s]) => ({
     name,
@@ -1056,7 +991,9 @@ export async function getProjectStatistics(projectId: string) {
     projectId: snap.project.id,
     slug: snap.project.slug,
     name: snap.project.name,
-    weeklySlotCapacity: totalWeeklySlots,
+    weeklySlotCapacity: diagnostics.weeklySlotCapacity,
+    effectiveGlobalSlots: diagnostics.summary.effectiveGlobalSlots,
+    computedInMs: diagnostics.computedInMs,
     totals: {
       days: snap.days.length,
       hours: snap.hours.length,
@@ -1069,15 +1006,19 @@ export async function getProjectStatistics(projectId: string) {
       studentSets: snap.studentSets.length,
       activities: snap.activities.length,
       activeActivities: activeActivities.length,
-      totalTeachingHours: activeActivities.reduce((sum, a) => sum + a.duration, 0),
+      totalTeachingHours: diagnostics.summary.totalTeachingHours,
+      totalRoomSlotCapacity: diagnostics.summary.totalRoomSlotCapacity,
+      roomPoolUtilizationPercent: diagnostics.summary.roomPoolUtilizationPercent,
       timeConstraints: snap.constraints.filter((c) => c.category === 'TIME').length,
       spaceConstraints: snap.constraints.filter((c) => c.category === 'SPACE').length,
     },
-    teachers: teacherStats,
-    students: studentStats,
+    teachers: diagnostics.teachers,
+    students: diagnostics.students,
     subjects: subjectStats,
-    qualificationAudit,
-    feasibilityWarnings,
+    qualificationAudit: diagnostics.qualificationAudit,
+    feasibilityWarnings: diagnostics.feasibilityWarnings,
+    errors: diagnostics.errors,
+    warnings: diagnostics.warnings,
   };
 }
 
