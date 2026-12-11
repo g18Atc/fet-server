@@ -1639,7 +1639,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED]
+            enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED, TIMEOUT]
       responses:
         "200":
           description: Recent jobs list
@@ -1675,6 +1675,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
+
+  /api/jobs/{jobId}/stream:
+    get:
+      tags: [Jobs & Views]
+      operationId: streamJobProgress
+      summary: Stream real-time solver progress via Server-Sent Events (SSE)
+      description: |
+        Streams JSON progress frames every 500ms sourced from `fet-cl --verbose=true`
+        via Redis Pub/Sub and closes cleanly on terminal status (`DONE`, `FAILED`,
+        `CANCELLED`, or `TIMEOUT`). Timeout frames include `partialSchedule` and
+        `unplacedActivityIds` when a highest-stage timetable is available.
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      responses:
+        "200":
+          description: SSE event stream (`text/event-stream`) emitting `progress`, `status`, `complete`, `timeout`, or `error` events
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SolverProgressEvent"
+        "400":
+          description: Invalid jobId UUID format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/jobs/{jobId}/cancel:
     post:
@@ -2327,7 +2359,7 @@ components:
         jobId: { type: string, format: uuid }
         status:
           type: string
-          enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED]
+          enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED, TIMEOUT]
         error: { type: string, nullable: true }
         timeLimitSeconds: { type: integer, nullable: true }
         softConflictWeight: { type: number, nullable: true }
@@ -2351,6 +2383,64 @@ components:
       properties:
         jobId: { type: string, format: uuid }
         status: { type: string, enum: [CANCELLED] }
+
+    SolverProgressEvent:
+      type: object
+      required: [type, jobId, status, placedActivities, totalActivities, highestStage, elapsedSeconds, elapsedMs, updatedAt]
+      properties:
+        type:
+          type: string
+          enum: [progress, log, status, complete, timeout, error, heartbeat]
+        jobId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [PENDING, RUNNING, DONE, FAILED, CANCELLED, TIMEOUT]
+        placedActivities: { type: integer, minimum: 0 }
+        totalActivities: { type: integer, minimum: 0 }
+        highestStage: { type: integer, minimum: 0 }
+        elapsedSeconds: { type: number, minimum: 0 }
+        elapsedMs: { type: integer, minimum: 0 }
+        startedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        softConflictWeight: { type: number, nullable: true }
+        error: { type: string, nullable: true }
+        unplacedActivityIds:
+          type: array
+          items: { type: integer }
+        unplacedActivities:
+          type: array
+          items:
+            $ref: "#/components/schemas/GenericObject"
+        partialSchedule:
+          type: object
+          nullable: true
+          properties:
+            highestStage: { type: integer, minimum: 0 }
+            totalActivities: { type: integer, minimum: 0 }
+            days:
+              type: array
+              items: { type: string }
+            hours:
+              type: array
+              items: { type: string }
+            allocations:
+              type: array
+              items:
+                $ref: "#/components/schemas/ScheduledSlotDTO"
+            unplacedActivities:
+              type: array
+              items:
+                $ref: "#/components/schemas/GenericObject"
+        logs:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              timestamp: { type: string, format: date-time }
+              level: { type: string, enum: [debug, info, warn, error] }
+              message: { type: string }
+              stage: { type: integer }
 
     ScheduledSlotDTO:
       type: object
