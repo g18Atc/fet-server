@@ -420,7 +420,16 @@ projectsRouter.get(
     if (csv === null) {
       return res.status(400).json({
         error: 'Unsupported CSV export entity',
-        allowed: ['teachers', 'students', 'subjects', 'rooms', 'activities', 'timetable'],
+        allowed: [
+          'buildings',
+          'rooms',
+          'subjects',
+          'activity-tags',
+          'teachers',
+          'students',
+          'activities',
+          'timetable',
+        ],
       });
     }
 
@@ -449,7 +458,15 @@ projectsRouter.post(
     } catch (err: any) {
       return res.status(400).json({
         error: err.message,
-        allowed: ['subjects', 'activity-tags', 'teachers', 'rooms', 'students'],
+        allowed: [
+          'buildings',
+          'rooms',
+          'subjects',
+          'activity-tags',
+          'teachers',
+          'students',
+          'activities',
+        ],
       });
     }
   })
