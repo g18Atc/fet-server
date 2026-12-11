@@ -4,16 +4,20 @@ import { z } from 'zod';
 import { pool } from '../config/db';
 import {
   compileProjectToFetXml,
+  captureProjectRevision,
+  cloneProject,
   exportProjectCsv,
   getProjectDiagnostics,
   getProjectStatistics,
   importCsvIntoProject,
   ingestFetXmlToDb,
   ingestPayloadJsonToDb,
+  listProjectRevisions,
   listProjects,
   loadProjectSnapshot,
   mapProjectRow,
   resolveProject,
+  restoreProjectRevision,
   slugify,
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
@@ -22,9 +26,8 @@ import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLim
 import { rejectUnsafeXmlBody } from '../xml/xmlSecurity';
 
 
-
 import { FetModeSchema, RandomSeedSchema, TimetablePayloadSchema } from '../xml/schema';
-import { asyncHandler, enqueueJob } from './utils';
+import { asyncHandler, enqueueJob, parseBody, parseUuidParam } from './utils';
 
 export const projectsRouter = Router();
 
@@ -52,6 +55,15 @@ const ProjectPaginationQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
   search: z.string().trim().max(200).optional(),
+});
+
+const CloneProjectSchema = z.object({
+  name: z.string().min(1).optional(),
+  slug: z.string().min(1).optional(),
+  carryOverBuildings: z.boolean().default(true),
+  carryOverRooms: z.boolean().default(true),
+  carryOverTeachers: z.boolean().default(true),
+  carryOverBaseRules: z.boolean().default(true),
 });
 
 // List all projects in Neon DB
@@ -118,6 +130,7 @@ projectsRouter.post(
         source: 'api-json',
         overwriteBySlug: overwrite,
         organizationId: req.user?.organizationId ?? null,
+        createdBy: req.user?.id ?? null,
       });
 
       const { rows: projectRows } = await pool.query(
@@ -203,6 +216,7 @@ projectsRouter.post(
         source: 'fet-xml-import',
         overwriteBySlug,
         organizationId: req.user?.organizationId ?? null,
+        createdBy: req.user?.id ?? null,
       });
 
       const { rows: projectRows } = await pool.query(
@@ -516,6 +530,11 @@ projectsRouter.post(
     });
     if (!rawXml) return res.status(404).json({ error: 'Project not found' });
 
+    await captureProjectRevision(project.id, {
+      reason: 'pre-solve',
+      createdBy: req.user?.id ?? null,
+    });
+
     const jobIds: string[] = [];
     for (let i = 0; i < parsed.data.variants; i++) {
       const jobId = randomUUID();
@@ -616,6 +635,75 @@ projectsRouter.get(
       result: row.result,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+    });
+  })
+);
+
+// List project revisions (JSON snapshots)
+projectsRouter.get(
+  '/api/projects/:projectId/revisions',
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const revisions = await listProjectRevisions(project.id);
+    return res.json({
+      projectId: project.id,
+      count: revisions.length,
+      revisions,
+    });
+  })
+);
+
+// Restore a project revision atomically inside one DB transaction
+projectsRouter.post(
+  '/api/projects/:projectId/revisions/:revId/restore',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const revId = parseUuidParam(req.params.revId, 'revId', res);
+    if (!revId) return;
+
+    const restored = await restoreProjectRevision(project.id, revId, req.user?.id ?? null);
+    if (!restored) return res.status(404).json({ error: 'Revision not found' });
+
+    return res.json({
+      restored: true,
+      projectId: project.id,
+      revisionId: restored.revisionId,
+      revisionNumber: restored.revisionNumber,
+      replacedEntities: restored.replacedEntities,
+    });
+  })
+);
+
+// Clone a project (term rollover) carrying over selected master data optionally
+projectsRouter.post(
+  '/api/projects/:projectId/clone',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const body = parseBody(CloneProjectSchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const cloned = await cloneProject({
+      sourceProjectId: project.id,
+      name: body.name ?? `${project.name} (Clone)`,
+      slug: body.slug ?? slugify(`${project.name}-clone`),
+      organizationId: req.user?.organizationId ?? null,
+      carryOverBuildings: body.carryOverBuildings,
+      carryOverRooms: body.carryOverRooms,
+      carryOverTeachers: body.carryOverTeachers,
+      carryOverBaseRules: body.carryOverBaseRules,
+    });
+
+    return res.status(201).json({
+      ...cloned.project,
+      copied: cloned.copied,
     });
   })
 );
