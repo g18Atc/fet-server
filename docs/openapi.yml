@@ -538,6 +538,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectStatisticsDTO"
 
+  /api/projects/{projectId}/diagnostics:
+    get:
+      tags: [Projects]
+      operationId: getProjectDiagnostics
+      summary: Pre-Solve Feasibility Diagnostics (Hard Blockers & Warnings)
+      description: |
+        Propagates activity hours down YEAR -> GROUP -> SUBGROUP student hierarchies,
+        subtracts break and not-available slots from effective availability, detects
+        room-pool saturation, checks cohort size against eligible room capacity, and
+        flags dangling entity or slot references.
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Categorized hard blocker errors and warnings with workload diagnostics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDiagnosticsDTO"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/projects/{projectId}/generate:
     post:
       tags: [Projects]
@@ -2674,3 +2700,75 @@ components:
         password:
           type: string
           minLength: 1
+
+    DiagnosticIssueDTO:
+      type: object
+      required: [code, category, severity, message]
+      properties:
+        code: { type: string }
+        category:
+          type: string
+          enum:
+            - CALENDAR
+            - STUDENT_OVERLOAD
+            - TEACHER_OVERLOAD
+            - ROOM_SATURATION
+            - ROOM_CAPACITY
+            - DANGLING_REFERENCE
+            - QUALIFICATION
+            - ACTIVITY
+        severity:
+          type: string
+          enum: [ERROR, WARNING]
+        message: { type: string }
+        entityType: { type: string }
+        entityName: { type: string }
+        activityId: { type: integer }
+        constraintType: { type: string }
+        details:
+          $ref: "#/components/schemas/GenericObject"
+
+    ProjectDiagnosticsDTO:
+      type: object
+      required: [projectId, slug, name, computedInMs, ready, summary, errors, warnings]
+      properties:
+        projectId: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        computedInMs: { type: number }
+        ready: { type: boolean }
+        weeklySlotCapacity: { type: integer }
+        summary:
+          type: object
+          properties:
+            errorCount: { type: integer }
+            warningCount: { type: integer }
+            totalWeeklySlots: { type: integer }
+            breakSlots: { type: integer }
+            effectiveGlobalSlots: { type: integer }
+            totalTeachingHours: { type: integer }
+            totalRoomSlotCapacity: { type: integer }
+            roomPoolUtilizationPercent: { type: number }
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiagnosticIssueDTO"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiagnosticIssueDTO"
+        students:
+          type: array
+          items:
+            $ref: "#/components/schemas/GenericObject"
+        teachers:
+          type: array
+          items:
+            $ref: "#/components/schemas/GenericObject"
+        qualificationAudit:
+          type: array
+          items:
+            $ref: "#/components/schemas/GenericObject"
+        feasibilityWarnings:
+          type: array
+          items: { type: string }
