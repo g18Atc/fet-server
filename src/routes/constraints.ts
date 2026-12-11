@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
 import { mapConstraintRow } from '../services/projectService';
+import { validateConstraintPayload } from '../services/constraintCatalog';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -75,6 +76,15 @@ constraintsRouter.post(
     const body = parseBody(CreateConstraintSchema, req.body, res);
     if (!body) return;
 
+    const payloadCheck = validateConstraintPayload(body.constraintType, body.category, body.payload);
+    if (!payloadCheck.ok) {
+      return res.status(400).json({
+        error: payloadCheck.error,
+        expectedFields: payloadCheck.expectedFields,
+        details: payloadCheck.details,
+      });
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO constraints (id, project_id, category, constraint_type, weight_percentage, active, payload, comments)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -104,6 +114,26 @@ constraintsRouter.patch(
     if (!constraintId) return;
     const body = parseBody(UpdateConstraintSchema, req.body, res);
     if (!body) return;
+
+    if (body.payload !== undefined) {
+      const existing = await pool.query<{ category: 'TIME' | 'SPACE'; constraint_type: string }>(
+        `SELECT category, constraint_type FROM constraints WHERE id = $1 AND project_id = $2`,
+        [constraintId, project.id]
+      );
+      if (existing.rows.length === 0) return res.status(404).json({ error: 'Constraint not found' });
+      const payloadCheck = validateConstraintPayload(
+        existing.rows[0].constraint_type,
+        existing.rows[0].category,
+        body.payload
+      );
+      if (!payloadCheck.ok) {
+        return res.status(400).json({
+          error: payloadCheck.error,
+          expectedFields: payloadCheck.expectedFields,
+          details: payloadCheck.details,
+        });
+      }
+    }
 
     const { rows } = await pool.query(
       `UPDATE constraints
