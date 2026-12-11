@@ -1210,6 +1210,39 @@ export function parseCsvLines(csvText: string): string[][] {
   return rows;
 }
 
+async function ensureMissingNamedEntities(
+  client: import('pg').PoolClient,
+  table: 'buildings' | 'subjects',
+  projectId: string,
+  names: string[]
+): Promise<Map<string, string>> {
+  const existing = await client.query<{ id: string; name: string }>(
+    `SELECT id, name FROM ${table} WHERE project_id = $1`,
+    [projectId]
+  );
+  const idByName = new Map(existing.rows.map((row) => [row.name, row.id]));
+  const missing = new Map<string, string>();
+
+  for (const rawName of names) {
+    const trimmed = rawName.trim();
+    if (trimmed && !idByName.has(trimmed) && !missing.has(trimmed)) {
+      const id = randomUUID();
+      missing.set(trimmed, id);
+      idByName.set(trimmed, id);
+    }
+  }
+  if (missing.size > 0) {
+    await bulkInsert(
+      client,
+      table,
+      ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
+      Array.from(missing.entries()).map(([name, id]) => [id, projectId, name, '', '', '']),
+      'ON CONFLICT (project_id, name) DO NOTHING'
+    );
+  }
+  return idByName;
+}
+
 export async function importCsvIntoProject(projectId: string, entity: string, csvText: string) {
   const rows = parseCsvLines(csvText);
   if (rows.length < 2) {
@@ -1296,30 +1329,12 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
       );
       inserted = toInsert.length;
     } else if (entity === 'rooms') {
-      const existingBuildings = await client.query<{ id: string; name: string }>(
-        `SELECT id, name FROM buildings WHERE project_id = $1`,
-        [projectId]
+      const buildingIdByName = await ensureMissingNamedEntities(
+        client,
+        'buildings',
+        projectId,
+        dataRows.map((r) => r[1] || '')
       );
-      const buildingIdByName = new Map(existingBuildings.rows.map((b) => [b.name, b.id]));
-      const missingBuildings = new Map<string, string>();
-
-      for (const r of dataRows) {
-        const bName = (r[1] || '').trim();
-        if (bName && !buildingIdByName.has(bName) && !missingBuildings.has(bName)) {
-          const bId = randomUUID();
-          missingBuildings.set(bName, bId);
-          buildingIdByName.set(bName, bId);
-        }
-      }
-      if (missingBuildings.size > 0) {
-        await bulkInsert(
-          client,
-          'buildings',
-          ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
-          Array.from(missingBuildings.entries()).map(([name, id]) => [id, projectId, name, '', '', '']),
-          'ON CONFLICT (project_id, name) DO NOTHING'
-        );
-      }
 
       const headerHasRealRooms = rows[0]?.some((h) => h.toLowerCase() === 'sets_of_real_rooms');
       const toInsert = dataRows
@@ -1449,35 +1464,17 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
         }
       }
     } else if (entity === 'activities') {
-      const existingSubjects = await client.query<{ id: string; name: string }>(
-        `SELECT id, name FROM subjects WHERE project_id = $1`,
-        [projectId]
+      const subjectIdByName = await ensureMissingNamedEntities(
+        client,
+        'subjects',
+        projectId,
+        dataRows.map((r) => r[3] || '')
       );
-      const subjectIdByName = new Map(existingSubjects.rows.map((s) => [s.name, s.id]));
       const maxRes = await client.query<{ max_id: number }>(
         `SELECT COALESCE(MAX(fet_activity_id), 0)::int AS max_id FROM activities WHERE project_id = $1`,
         [projectId]
       );
       let nextFetId = (maxRes.rows[0]?.max_id ?? 0) + 1;
-
-      const missingSubjects = new Map<string, string>();
-      for (const r of dataRows) {
-        const subj = (r[3] || '').trim();
-        if (subj && !subjectIdByName.has(subj) && !missingSubjects.has(subj)) {
-          const id = randomUUID();
-          missingSubjects.set(subj, id);
-          subjectIdByName.set(subj, id);
-        }
-      }
-      if (missingSubjects.size > 0) {
-        await bulkInsert(
-          client,
-          'subjects',
-          ['id', 'project_id', 'name', 'long_name', 'code', 'comments'],
-          Array.from(missingSubjects.entries()).map(([name, id]) => [id, projectId, name, '', '', '']),
-          'ON CONFLICT (project_id, name) DO NOTHING'
-        );
-      }
 
       const toInsert: unknown[][] = [];
       for (const r of dataRows) {
