@@ -272,7 +272,7 @@ app.get(
       return res.status(400).json({ error: `Invalid calendar type '${calendarType}'` });
     }
 
-    const exp = req.query.exp ? Number(req.query.exp) : NaN;
+    const exp = req.query.exp ? Number(req.query.exp) : Number.NaN;
     const token = req.query.token ? String(req.query.token) : undefined;
     const secret = process.env.JWT_SECRET?.trim();
     const nowSec = Math.floor(Date.now() / 1000);
