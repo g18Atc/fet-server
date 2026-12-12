@@ -752,6 +752,73 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/projects/{id}/calendar/{type}/{name}.ics:
+    get:
+      tags: [Projects]
+      operationId: getProjectCalendarIcs
+      summary: Signed Read-Only iCalendar Feed for Calendar Subscription
+      description: |
+        Returns an RFC-5545 .ics feed for a teacher, student, room, or group timetable.
+        Access is controlled by a signed, time-limited token: `?exp=<unix_ts>&token=<base64url(HMAC-SHA256)>`
+        where the HMAC is over `<id>:<type>:<name>:<exp>` using the server JWT_SECRET.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Project UUID or slug
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [teacher, student, room, group]
+          description: Calendar feed type
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Entity name (teacher/student/room/group name)
+        - name: exp
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: Token expiry (unix seconds)
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Base64url HMAC-SHA256 signature
+      responses:
+        "200":
+          description: iCalendar feed
+          content:
+            text/calendar:
+              schema:
+                type: string
+        "400":
+          description: Invalid calendar type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing, expired, or invalid feed token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/projects/{projectId}/days:
     get:
       tags: [FET Data CRUD]
@@ -1968,6 +2035,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/JobAllocationsResponse"
 
+  /api/jobs/{jobId}/analytics:
+    get:
+      tags: [Jobs & Views]
+      operationId: getJobAnalytics
+      summary: Timetable Quality Analytics & KPIs for a Job
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      responses:
+        "200":
+          description: Computed timetable quality KPIs and Timetable Quality Index (0-100)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobAnalyticsResponse"
+        "400":
+          description: Invalid jobId or job not linked to a project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/jobs/{jobId}/lock:
     post:
       tags: [Jobs & Views]
@@ -2696,6 +2792,59 @@ components:
       properties:
         jobId: { type: string, format: uuid }
         status: { type: string, enum: [CANCELLED] }
+
+    JobAnalyticsResponse:
+      type: object
+      required: [jobId, projectId, status, computedAt, roomOccupancy, teacherWorkload, studentGaps, qualityIndex]
+      properties:
+        jobId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        status: { type: string }
+        computedAt: { type: string, format: date-time }
+        roomOccupancy:
+          type: object
+          required: [days, hours, matrix, totalSlots, usedSlots, unusedSlots, utilizationPercent]
+          properties:
+            days: { type: array, items: { type: string } }
+            hours: { type: array, items: { type: string } }
+            matrix:
+              type: object
+              additionalProperties:
+                type: object
+                additionalProperties:
+                  type: array
+                  items: { type: string }
+            totalSlots: { type: integer }
+            usedSlots: { type: integer }
+            unusedSlots: { type: integer }
+            utilizationPercent: { type: number }
+        teacherWorkload:
+          type: object
+          required: [perTeacher, teacherCount, meanWorkload, varianceWorkload, stdDevWorkload, coefficientOfVariation, equityScore]
+          properties:
+            perTeacher:
+              type: object
+              additionalProperties: { type: number }
+            teacherCount: { type: integer }
+            meanWorkload: { type: number }
+            varianceWorkload: { type: number }
+            stdDevWorkload: { type: number }
+            coefficientOfVariation: { type: number }
+            equityScore: { type: number }
+        studentGaps:
+          type: object
+          required: [gapHistogram, totalGaps, averageGap]
+          properties:
+            gapHistogram:
+              type: object
+              additionalProperties: { type: integer }
+            totalGaps: { type: integer }
+            averageGap: { type: number }
+        qualityIndex:
+          type: integer
+          description: Composite Timetable Quality Index (0-100)
+          minimum: 0
+          maximum: 100
 
     SolverProgressEvent:
       type: object
