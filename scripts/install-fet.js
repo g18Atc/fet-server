@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -90,6 +91,20 @@ function listArchive(archivePath) {
   return result.stdout;
 }
 
+async function verifyArchiveSha256(archivePath, expectedSha256) {
+  const normalizedExpected = expectedSha256.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(normalizedExpected)) {
+    throw new Error('FET_ARCHIVE_SHA256 must be a valid 64-character hex SHA-256 digest');
+  }
+  const bytes = await fs.readFile(archivePath);
+  const actual = createHash('sha256').update(bytes).digest('hex');
+  if (actual !== normalizedExpected) {
+    throw new Error(
+      `FET archive SHA-256 mismatch: expected ${normalizedExpected}, got ${actual}`
+    );
+  }
+}
+
 async function validateArchive(archivePath) {
   const stat = await fs.stat(archivePath);
   if (!stat.isFile() || stat.size < XZ_MAGIC.length) {
@@ -105,6 +120,11 @@ async function validateArchive(archivePath) {
     }
   } finally {
     await handle.close();
+  }
+
+  const expectedSha256 = process.env.FET_ARCHIVE_SHA256;
+  if (expectedSha256 && expectedSha256.trim().length > 0) {
+    await verifyArchiveSha256(archivePath, expectedSha256);
   }
 
   listArchive(archivePath);
@@ -325,4 +345,5 @@ module.exports = {
   isInstalled,
   isSafeArchiveEntry,
   validateArchiveListing,
+  verifyArchiveSha256,
 };
