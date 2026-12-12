@@ -19,6 +19,7 @@ function stubModule(modulePath, exports) {
 // Load dotenv (JWT_SECRET) before signing tokens, then stub external clients
 // before requiring dist/server so the server module uses stubs (no ioredis handles).
 require('dotenv/config');
+process.env.JWT_SECRET = process.env.JWT_SECRET?.trim() || 'fet-303-test-secret';
 
 stubModule(require.resolve('../dist/config/redis'), {
   isRedisReady: () => false,

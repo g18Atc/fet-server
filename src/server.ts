@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
@@ -260,7 +260,12 @@ app.get(
   asyncHandler(async (req, res) => {
     const { id: projectIdOrSlug, type, name } = req.params;
     const calendarType = String(type);
-    const calendarName = decodeURIComponent(String(name));
+    let calendarName: string;
+    try {
+      calendarName = decodeURIComponent(String(name));
+    } catch {
+      return res.status(400).json({ error: 'Invalid calendar name encoding' });
+    }
 
     const validTypes = new Set(['teacher', 'student', 'room', 'group']);
     if (!validTypes.has(calendarType)) {
@@ -269,10 +274,10 @@ app.get(
 
     const exp = req.query.exp ? Number(req.query.exp) : NaN;
     const token = req.query.token ? String(req.query.token) : undefined;
-    const secret = process.env.JWT_SECRET || '';
+    const secret = process.env.JWT_SECRET?.trim();
     const nowSec = Math.floor(Date.now() / 1000);
 
-    if (!token || !Number.isFinite(exp) || exp <= nowSec) {
+    if (!secret || !token || !Number.isInteger(exp) || exp <= nowSec) {
       return res.status(401).json({ error: 'Missing or expired calendar feed token' });
     }
 
@@ -320,7 +325,7 @@ function icsEscape(text: string): string {
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
-    .replace(/\n/g, '\\n');
+    .replace(/\r\n|\r|\n/g, '\\n');
 }
 
 function pad2(n: number): string {
@@ -340,10 +345,10 @@ function icsDateTime(d: Date): string {
   );
 }
 
-function parseHourStart(hourName: string): { hour: number; minute: number } {
+function parseHourStart(hourName: string | undefined): { hour: number; minute: number } {
   const match = String(hourName).match(/(\d{1,2}):(\d{2})/);
   if (!match) return { hour: 8, minute: 0 };
-  return { hour: parseInt(match[1], 10), minute: parseInt(match[2], 10) };
+  return { hour: Number.parseInt(match[1], 10), minute: Number.parseInt(match[2], 10) };
 }
 
 const WEEKDAY_OFFSET: Record<string, number> = {
@@ -356,11 +361,23 @@ const WEEKDAY_OFFSET: Record<string, number> = {
   sunday: 6,
 };
 
+interface CalendarAllocation {
+  id?: string;
+  fet_activity_id?: number;
+  day_name?: string;
+  hour_name?: string;
+  room_name?: string;
+  subject_name?: string;
+  teachers?: string[];
+  students?: string[];
+  duration?: number;
+}
+
 function buildIcsFeed(
   project: { id: string; name: string; slug: string },
   calendarType: string,
   calendarName: string,
-  allocations: any[]
+  allocations: CalendarAllocation[]
 ): string {
   const now = new Date();
   const nowStamp = icsDateTime(now);
@@ -376,9 +393,7 @@ function buildIcsFeed(
     let include = false;
     if (calendarType === 'teacher') {
       include = Array.isArray(a.teachers) && a.teachers.includes(calendarName);
-    } else if (calendarType === 'student') {
-      include = Array.isArray(a.students) && a.students.includes(calendarName);
-    } else if (calendarType === 'group') {
+    } else if (calendarType === 'student' || calendarType === 'group') {
       include = Array.isArray(a.students) && a.students.includes(calendarName);
     } else if (calendarType === 'room') {
       include = a.room_name === calendarName;
@@ -400,11 +415,13 @@ function buildIcsFeed(
     const description = icsEscape(
       `Subject: ${subject}\nTeacher(s): ${teachers}\nStudent(s): ${students}\nActivity: ${a.fet_activity_id}`
     );
+    const uidSeed = `${project.id}:${a.id ?? a.fet_activity_id ?? calendarName}:${calendarType}:${calendarName}`;
+    const uid = createHash('sha256').update(uidSeed).digest('hex');
 
     events.push(
       [
         'BEGIN:VEVENT',
-        `UID:${randomUUID()}@fet-server`,
+        `UID:${uid}@fet-server`,
         `DTSTAMP:${nowStamp}`,
         `DTSTART:${icsDateTime(startDt)}`,
         `DTEND:${icsDateTime(endDt)}`,
