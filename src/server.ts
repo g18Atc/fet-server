@@ -1231,9 +1231,7 @@ app.get(
 
     const days = daysRes.rows.map((r) => r.name);
     const hours = hoursRes.rows.map((r) => r.name);
-    const dayIndex: Record<string, number> = {};
     const hourIndex: Record<string, number> = {};
-    days.forEach((d, i) => (dayIndex[d] = i));
     hours.forEach((h, i) => (hourIndex[h] = i));
 
     const teachers = teachersRes.rows.map((r) => r.name);
