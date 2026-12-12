@@ -5,6 +5,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
+import { recordSolveOutcome } from '../config/metrics';
+import { logInfo, logWarn } from '../config/logger';
 import { persistSolvedAllocations } from '../services/projectService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import {
@@ -299,6 +301,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
       const tracker = createSolverProgressTracker({ jobId, totalActivities });
+      const solveStartedAt = Date.now();
 
       markFetJobActive(jobId);
       try {
@@ -357,7 +360,17 @@ export function startFetWorker(options?: { concurrency?: number }) {
         );
 
         await persistSolvedAllocations(jobId, projectId, enriched.schedule).catch((allocErr) => {
-          console.warn(`Failed to persist normalized allocations for job ${jobId}:`, allocErr);
+          logWarn('allocation_persist_failed', { jobId, error: String(allocErr?.message || allocErr) });
+        });
+
+        const durationSec = (Date.now() - solveStartedAt) / 1000;
+        recordSolveOutcome('DONE', durationSec, enriched.summary.softConflictWeight);
+        logInfo('fet_job_completed', {
+          jobId,
+          projectId: projectId ?? null,
+          durationSec,
+          scheduledCount: enriched.schedule.length,
+          softConflictWeight: enriched.summary.softConflictWeight,
         });
 
         await publishJobEvent(
@@ -390,6 +403,9 @@ export function startFetWorker(options?: { concurrency?: number }) {
         const isTimeout = !isCancelled && isTimeoutFailure(err);
         const status = isCancelled ? 'CANCELLED' : isTimeout ? 'TIMEOUT' : 'FAILED';
         const errorMessage = err?.message || 'Unknown solver error';
+        const durationSec = (Date.now() - solveStartedAt) / 1000;
+        recordSolveOutcome(status, durationSec);
+        logWarn('fet_job_ended_unsuccessful', { jobId, projectId: projectId ?? null, status, durationSec, error: errorMessage });
         const state = tracker.getState();
 
         if (isTimeout) {

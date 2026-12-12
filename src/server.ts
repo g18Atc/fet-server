@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 import { initDb, pool } from './config/db';
+import { requestLoggerMiddleware } from './config/logger';
 import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, RandomSeedSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
@@ -102,11 +103,12 @@ const corsOptions: cors.CorsOptions = {
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'],
+  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'X-Request-Id'],
 };
 
 app.use(helmet());
 app.use(cors(corsOptions));
+app.use(requestLoggerMiddleware);
 
 // Normalize accidental double slashes from client baseUrl trailing slashes
 app.use((req, _res, next) => {
@@ -185,6 +187,7 @@ export const EXAMPLES_REGISTRY: ExampleEntry[] = [
 const API_DIRECTORY_ENDPOINTS = `
 GET | /health | Liveness probe
 GET | /health/ready | Deep readiness probe
+GET | /metrics | Prometheus operational metrics
 GET | /api/fet/catalog | FET 7.14.0 engine limits, modes & constraint catalog
 GET | /api/projects | List all timetable projects in Neon DB
 POST | /api/projects | Create project or ingest JSON payload into Neon DB
