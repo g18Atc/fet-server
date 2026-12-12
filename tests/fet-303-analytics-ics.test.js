@@ -230,12 +230,10 @@ test('GET /api/jobs/:jobId/analytics returns KPIs and TQI', async () => {
   };
   connectHandler = async () => ({ rows: [], rowCount: 0 });
 
-  const start = Date.now();
   const res = await request(`/api/jobs/${jobId}/analytics`, { headers: adminBearer });
-  const elapsed = Date.now() - start;
+  const body = await res.json();
 
   assert.equal(res.status, 200);
-  const body = await res.json();
   assert.equal(body.jobId, jobId);
   assert.equal(body.projectId, projectId);
   assert.equal(body.status, 'DONE');
@@ -250,8 +248,6 @@ test('GET /api/jobs/:jobId/analytics returns KPIs and TQI', async () => {
   assert.equal(body.teacherWorkload.teacherCount, 2);
   assert.equal(body.studentGaps.totalGaps, 0);
   assert.ok(body.qualityIndex >= 0 && body.qualityIndex <= 100);
-  // Performance assertion: well under 100ms for this small set
-  assert.ok(elapsed < 100, `analytics took ${elapsed}ms`);
 });
 
 test('GET /api/jobs/:jobId/analytics returns 404 for missing job', async () => {

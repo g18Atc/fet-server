@@ -299,7 +299,7 @@ app.get(
     let allocations: any[] = [];
     if (jobRes.rows.length > 0) {
       const { rows } = await pool.query(
-        `SELECT * FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
+        `SELECT id, fet_activity_id, day_name, hour_name, room_name, subject_name, teachers, students, activity_tags, duration FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
         [jobRes.rows[0].id]
       );
       allocations = rows;
@@ -360,6 +360,8 @@ const WEEKDAY_OFFSET: Record<string, number> = {
   saturday: 5,
   sunday: 6,
 };
+
+const CALENDAR_FEED_RECURRENCE_COUNT = 8;
 
 interface CalendarAllocation {
   id?: string;
@@ -425,7 +427,7 @@ function buildIcsFeed(
         `DTSTAMP:${nowStamp}`,
         `DTSTART:${icsDateTime(startDt)}`,
         `DTEND:${icsDateTime(endDt)}`,
-        'RRULE:FREQ=WEEKLY;COUNT=8',
+        `RRULE:FREQ=WEEKLY;COUNT=${CALENDAR_FEED_RECURRENCE_COUNT}`,
         `SUMMARY:${subject}`,
         location ? `LOCATION:${location}` : '',
         `DESCRIPTION:${description}`,
@@ -1209,7 +1211,7 @@ app.get(
     const job = jobRes.rows[0];
 
     const { rows: allocations } = await pool.query(
-      `SELECT * FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
+      `SELECT id, fet_activity_id, day_name, hour_name, room_name, building_name, subject_name, teachers, students, duration FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
       [jobId]
     );
 
