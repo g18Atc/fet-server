@@ -83,6 +83,19 @@ npm start           # Run Express API + BullMQ worker
 
 The FET installer uses Node.js on Windows and Linux. The official solver bundle is Linux-only, so Windows can build the API, but the FET worker must run on Linux.
 
+## QA and Performance Gates
+
+The backend test suite includes Supertest lifecycle coverage for project import/edit, diagnostics, generation, SSE job streaming, lock/unlock, and cloning. It also validates unsafe XML, invalid UUIDs, missing jobs/projects, and invalid generate payloads.
+
+Run the complete gate locally with:
+
+```bash
+npm run build
+npm test
+```
+
+Backend stress fixtures cover the official `official-batna-university` (298 activities) and `official-german-virtual-rooms` (589 activities) datasets already registered in `EXAMPLES_REGISTRY`. CI runs the compiled TypeScript build and full Node test suite on Ubuntu.
+
 ---
 
 ## Seeded Projects in Neon DB (`npm run seed:db`)
