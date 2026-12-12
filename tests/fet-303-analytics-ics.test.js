@@ -116,6 +116,59 @@ function normSql(sql) {
   return String(sql).replace(/\s+/g, ' ').trim();
 }
 
+function signCalendarToken(project, type, name, exp) {
+  const message = `${project}:${type}:${name}:${exp}`;
+  return createHmac('sha256', process.env.JWT_SECRET).update(message).digest('base64url');
+}
+
+function calendarUrl({
+  project = projectId,
+  type = 'teacher',
+  name = 'Ada',
+  exp = Math.floor(Date.now() / 1000) + 3600,
+  token = signCalendarToken(project, type, name, exp),
+}) {
+  return `/api/projects/${project}/calendar/${type}/${encodeURIComponent(name)}.ics?exp=${exp}&token=${encodeURIComponent(token)}`;
+}
+
+const calendarProject = {
+  id: projectId,
+  slug: 'fall-2026-cs',
+  name: 'Fall 2026 CS',
+  mode: 'Official',
+  fet_version: '7.14.0',
+  comments: '',
+  source: 'api',
+  organization_id: null,
+};
+
+function calendarQueryHandler(projectRows = [calendarProject]) {
+  return async (sql) => {
+    const text = normSql(sql);
+    if (text.includes('FROM projects WHERE id = $1')) return { rows: projectRows };
+    if (text.includes("FROM timetable_jobs WHERE project_id = $1 AND status = 'DONE'")) {
+      return { rows: [{ id: jobId }] };
+    }
+    if (text.includes('FROM timetable_allocations WHERE job_id = $1')) {
+      return {
+        rows: [{
+          id: 'a1',
+          fet_activity_id: 1,
+          day_name: 'Monday',
+          hour_name: '08:00',
+          room_name: 'Room 101',
+          subject_name: 'Math',
+          teachers: ['Ada'],
+          students: ['Year 1'],
+          activity_tags: [],
+          duration: 1,
+        }],
+      };
+    }
+    throw new Error(`Unexpected SQL in calendar test: ${sql}`);
+  };
+}
+
 test('GET /api/jobs/:jobId/analytics returns KPIs and TQI', async () => {
   queryHandler = async (sql, params) => {
     const text = normSql(sql);
@@ -208,45 +261,10 @@ test('GET /api/jobs/:jobId/analytics returns 404 for missing job', async () => {
 });
 
 test('GET /api/projects/:id/calendar/teacher/:name.ics returns valid feed', async () => {
-  const name = 'Ada';
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const secret = process.env.JWT_SECRET || '';
-  const message = `${projectId}:teacher:${name}:${exp}`;
-  const token = createHmac('sha256', secret).update(message).digest('base64url');
-
-  queryHandler = async (sql, params) => {
-    const text = normSql(sql);
-    if (text.includes('FROM projects WHERE id = $1')) {
-      return { rows: [{ id: projectId, slug: 'fall-2026-cs', name: 'Fall 2026 CS', mode: 'Official', fet_version: '7.14.0', comments: '', source: 'api', organization_id: null }] };
-    }
-    if (text.includes('FROM timetable_jobs WHERE project_id = $1 AND status = \'DONE\'')) {
-      return { rows: [{ id: jobId }] };
-    }
-    if (text.includes('FROM timetable_allocations WHERE job_id = $1')) {
-      return {
-        rows: [
-          {
-            id: 'a1',
-            fet_activity_id: 1,
-            day_name: 'Monday',
-            hour_name: '08:00',
-            room_name: 'Room 101',
-            subject_name: 'Math',
-            teachers: ['Ada'],
-            students: ['Year 1'],
-            activity_tags: [],
-            duration: 1,
-          },
-        ],
-      };
-    }
-    throw new Error(`Unexpected SQL in calendar test: ${sql}`);
-  };
+  queryHandler = calendarQueryHandler();
   connectHandler = async () => ({ rows: [], rowCount: 0 });
 
-  const res = await request(
-    `/api/projects/${projectId}/calendar/teacher/${encodeURIComponent(name)}.ics?exp=${exp}&token=${encodeURIComponent(token)}`
-  );
+  const res = await request(calendarUrl({}));
   assert.equal(res.status, 200);
   assert.ok(String(res.headers['content-type']).includes('text/calendar'));
   const text = await res.text();
@@ -259,42 +277,24 @@ test('GET /api/projects/:id/calendar/teacher/:name.ics returns valid feed', asyn
 });
 
 test('GET calendar feed returns 401 for invalid token', async () => {
-  const res = await request(
-    `/api/projects/${projectId}/calendar/teacher/Ada.ics?exp=${Math.floor(Date.now() / 1000) + 3600}&token=invalid`
-  );
+  const res = await request(calendarUrl({ token: 'invalid' }));
   assert.equal(res.status, 401);
 });
 
 test('GET calendar feed returns 401 for expired token', async () => {
-  const secret = process.env.JWT_SECRET || '';
   const exp = Math.floor(Date.now() / 1000) - 3600;
-  const message = `${projectId}:teacher:Ada:${exp}`;
-  const token = createHmac('sha256', secret).update(message).digest('base64url');
-  const res = await request(
-    `/api/projects/${projectId}/calendar/teacher/Ada.ics?exp=${exp}&token=${encodeURIComponent(token)}`
-  );
+  const res = await request(calendarUrl({ exp }));
   assert.equal(res.status, 401);
 });
 
 test('GET calendar feed returns 400 for invalid type', async () => {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const secret = process.env.JWT_SECRET || '';
-  const message = `${projectId}:bogus:Ada:${exp}`;
-  const token = createHmac('sha256', secret).update(message).digest('base64url');
-  const res = await request(
-    `/api/projects/${projectId}/calendar/bogus/Ada.ics?exp=${exp}&token=${encodeURIComponent(token)}`
-  );
+  const res = await request(calendarUrl({ type: 'bogus' }));
   assert.equal(res.status, 400);
 });
 
 test('GET calendar feed returns 404 for unknown project', async () => {
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const secret = process.env.JWT_SECRET || '';
-  const message = `00000000-0000-0000-0000-000000000000:teacher:Ada:${exp}`;
-  const token = createHmac('sha256', secret).update(message).digest('base64url');
+  const unknownProject = '00000000-0000-0000-0000-000000000000';
   queryHandler = async () => ({ rows: [] });
-  const res = await request(
-    `/api/projects/00000000-0000-0000-0000-000000000000/calendar/teacher/Ada.ics?exp=${exp}&token=${encodeURIComponent(token)}`
-  );
+  const res = await request(calendarUrl({ project: unknownProject }));
   assert.equal(res.status, 404);
 });
