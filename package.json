@@ -12,7 +12,9 @@
     "migrate:up": "node-pg-migrate up -m migrations",
     "migrate:down": "node-pg-migrate down -m migrations",
     "migrate:create": "node-pg-migrate create -m migrations",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "start:api": "node dist/api.js",
+    "start:worker": "node dist/workerProcess.js"
   },
   "dependencies": {
     "@types/cors": "^2.8.17",

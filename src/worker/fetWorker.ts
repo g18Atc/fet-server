@@ -272,7 +272,16 @@ async function findOutputFiles(outputDir: string): Promise<{
   return { activitiesXmlPath, softConflictsPath };
 }
 
-export function startFetWorker() {
+export function resolveWorkerConcurrency(raw = process.env.WORKER_CONCURRENCY): number {
+  const maxCpus = Math.max(1, os.cpus().length);
+  if (!raw || raw.trim() === '') return 1;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(parsed, maxCpus);
+}
+
+export function startFetWorker(options?: { concurrency?: number }) {
+  const concurrency = options?.concurrency ?? resolveWorkerConcurrency();
   const worker = new Worker<FetJobData, FetJobResult>(
     FET_QUEUE_NAME,
     async (job: Job<FetJobData, FetJobResult>) => {
@@ -448,7 +457,7 @@ export function startFetWorker() {
     },
     {
       connection: redis,
-      concurrency: 1, // Strict cap for Render Free 512MB RAM
+      concurrency,
       lockDuration: 660_000,
       lockRenewTime: 30_000,
     }
