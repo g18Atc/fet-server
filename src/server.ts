@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { randomUUID } from 'crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
@@ -49,7 +49,11 @@ import {
   loadJobMoveContext,
   validateAllocationMove,
 } from './services/moveService';
-import { compileProjectToFetXml, ExtraFetConstraint } from './services/projectService';
+import {
+  compileProjectToFetXml,
+  ExtraFetConstraint,
+  resolveProject,
+} from './services/projectService';
 import {
   asyncHandler,
   buildQueryFilters,
@@ -198,6 +202,7 @@ GET | /api/projects/:projectId/timetable/latest | Get latest solved timetable fo
 GET | /api/projects/:projectId/revisions | List project revision snapshots
 POST | /api/projects/:projectId/revisions/:revId/restore | Restore a project revision atomically
 POST | /api/projects/:projectId/clone | Clone project carrying over selected master data
+GET | /api/projects/:id/calendar/:type/:name.ics | Signed read-only iCalendar feed (teacher|student|room|group)
 GET/PUT | /api/projects/:projectId/days | List or replace ordered days
 GET/PUT | /api/projects/:projectId/hours | List or replace ordered hours
 CRUD | /api/projects/:projectId/buildings | Manage campus buildings
@@ -220,6 +225,7 @@ GET | /api/jobs/:jobId | Get job status and enriched multi-view result
 GET | /api/jobs/:jobId/stream | Stream real-time SSE solver progress and timeout diagnostics
 GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|students|rooms|days|conflicts)
 GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
+GET | /api/jobs/:jobId/analytics | Timetable quality KPIs and Timetable Quality Index (0-100)
 POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
 POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
 POST | /api/jobs/:jobId/allocations/:allocationId/validate-move | Validate interactive move across all 6 clash categories
@@ -247,8 +253,202 @@ app.get('/', (_req, res) => {
 // Mount modular routers
 app.use(healthRouter);
 app.use(authRouter);
+
+// 14. Signed read-only calendar feeds (.ics) for Google/Outlook/Apple subscription
+app.get(
+  '/api/projects/:id/calendar/:type/:name.ics',
+  asyncHandler(async (req, res) => {
+    const { id: projectIdOrSlug, type, name } = req.params;
+    const calendarType = String(type);
+    let calendarName: string;
+    try {
+      calendarName = decodeURIComponent(String(name));
+    } catch {
+      return res.status(400).json({ error: 'Invalid calendar name encoding' });
+    }
+
+    const validTypes = new Set(['teacher', 'student', 'room', 'group']);
+    if (!validTypes.has(calendarType)) {
+      return res.status(400).json({ error: `Invalid calendar type '${calendarType}'` });
+    }
+
+    const exp = req.query.exp ? Number(req.query.exp) : Number.NaN;
+    const token = req.query.token ? String(req.query.token) : undefined;
+    const secret = process.env.JWT_SECRET?.trim();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (!secret || !token || !Number.isInteger(exp) || exp <= nowSec) {
+      return res.status(401).json({ error: 'Missing or expired calendar feed token' });
+    }
+
+    const message = `${projectIdOrSlug}:${calendarType}:${calendarName}:${exp}`;
+    const expected = createHmac('sha256', secret).update(message).digest('base64url');
+    if (expected.length !== token.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(token))) {
+      return res.status(401).json({ error: 'Invalid calendar feed token' });
+    }
+
+    const project = await resolveProject(projectIdOrSlug);
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found' });
+    }
+
+    const jobRes = await pool.query(
+      `SELECT id FROM timetable_jobs WHERE project_id = $1 AND status = 'DONE' ORDER BY updated_at DESC LIMIT 1`,
+      [project.id]
+    );
+    let allocations: any[] = [];
+    if (jobRes.rows.length > 0) {
+      const { rows } = await pool.query(
+        `SELECT id, fet_activity_id, day_name, hour_name, room_name, subject_name, teachers, students, activity_tags, duration FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
+        [jobRes.rows[0].id]
+      );
+      allocations = rows;
+    }
+
+    const ics = buildIcsFeed(project, calendarType, calendarName, allocations);
+
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="FET-${calendarType}-${calendarName}.ics"`
+    );
+    res.setHeader('Cache-Control', 'private, no-cache');
+    return res.send(ics);
+  })
+);
+
 app.use(authenticate);
 app.use(enforceProjectMembership);
+
+function icsEscape(text: string): string {
+  return String(text)
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r\n|\r|\n/g, '\\n');
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function icsDateTime(d: Date): string {
+  return (
+    d.getUTCFullYear() +
+    pad2(d.getUTCMonth() + 1) +
+    pad2(d.getUTCDate()) +
+    'T' +
+    pad2(d.getUTCHours()) +
+    pad2(d.getUTCMinutes()) +
+    pad2(d.getUTCSeconds()) +
+    'Z'
+  );
+}
+
+function parseHourStart(hourName: string | undefined): { hour: number; minute: number } {
+  const match = String(hourName).match(/(\d{1,2}):(\d{2})/);
+  if (!match) return { hour: 8, minute: 0 };
+  return { hour: Number.parseInt(match[1], 10), minute: Number.parseInt(match[2], 10) };
+}
+
+const WEEKDAY_OFFSET: Record<string, number> = {
+  monday: 0,
+  tuesday: 1,
+  wednesday: 2,
+  thursday: 3,
+  friday: 4,
+  saturday: 5,
+  sunday: 6,
+};
+
+const CALENDAR_FEED_RECURRENCE_COUNT = 8;
+
+interface CalendarAllocation {
+  id?: string;
+  fet_activity_id?: number;
+  day_name?: string;
+  hour_name?: string;
+  room_name?: string;
+  subject_name?: string;
+  teachers?: string[];
+  students?: string[];
+  duration?: number;
+}
+
+function buildIcsFeed(
+  project: { id: string; name: string; slug: string },
+  calendarType: string,
+  calendarName: string,
+  allocations: CalendarAllocation[]
+): string {
+  const now = new Date();
+  const nowStamp = icsDateTime(now);
+
+  // Base date: most recent Monday 00:00 UTC (week containing now)
+  const base = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const baseWeekday = base.getUTCDay() === 0 ? 6 : base.getUTCDay() - 1; // Monday=0..Sunday=6
+  base.setUTCDate(base.getUTCDate() - baseWeekday);
+  base.setUTCHours(0, 0, 0, 0);
+
+  const events: string[] = [];
+  for (const a of allocations) {
+    let include = false;
+    if (calendarType === 'teacher') {
+      include = Array.isArray(a.teachers) && a.teachers.includes(calendarName);
+    } else if (calendarType === 'student' || calendarType === 'group') {
+      include = Array.isArray(a.students) && a.students.includes(calendarName);
+    } else if (calendarType === 'room') {
+      include = a.room_name === calendarName;
+    }
+    if (!include) continue;
+
+    const start = parseHourStart(a.hour_name);
+    const offset = WEEKDAY_OFFSET[String(a.day_name).toLowerCase()] ?? 0;
+    const startDt = new Date(base);
+    startDt.setUTCDate(base.getUTCDate() + offset);
+    startDt.setUTCHours(start.hour, start.minute, 0, 0);
+    const duration = Math.max(Number(a.duration ?? 1), 1);
+    const endDt = new Date(startDt.getTime() + duration * 60 * 60 * 1000);
+
+    const subject = icsEscape(a.subject_name || 'Activity');
+    const teachers = Array.isArray(a.teachers) ? a.teachers.join(', ') : '';
+    const students = Array.isArray(a.students) ? a.students.join(', ') : '';
+    const location = icsEscape(a.room_name || '');
+    const description = icsEscape(
+      `Subject: ${subject}\nTeacher(s): ${teachers}\nStudent(s): ${students}\nActivity: ${a.fet_activity_id}`
+    );
+    const uidSeed = `${project.id}:${a.id ?? a.fet_activity_id ?? calendarName}:${calendarType}:${calendarName}`;
+    const uid = createHash('sha256').update(uidSeed).digest('hex');
+
+    events.push(
+      [
+        'BEGIN:VEVENT',
+        `UID:${uid}@fet-server`,
+        `DTSTAMP:${nowStamp}`,
+        `DTSTART:${icsDateTime(startDt)}`,
+        `DTEND:${icsDateTime(endDt)}`,
+        `RRULE:FREQ=WEEKLY;COUNT=${CALENDAR_FEED_RECURRENCE_COUNT}`,
+        `SUMMARY:${subject}`,
+        location ? `LOCATION:${location}` : '',
+        `DESCRIPTION:${description}`,
+        'END:VEVENT',
+      ].filter(Boolean).join('\n')
+    );
+  }
+
+  const calName = icsEscape(`${project.name} (${calendarType}: ${calendarName})`);
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//FET Timetabling//Calendar Feed//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:' + calName,
+    'X-WR-TIMEZONE:UTC',
+    ...events,
+    'END:VCALENDAR',
+  ].join('\n') + '\n';
+}
 
 app.use(fetCatalogRouter);
 app.use(projectsRouter);
@@ -990,6 +1190,194 @@ app.get(
     });
   })
 );
+
+// 13. Timetable quality analytics for a solved job
+app.get(
+  '/api/jobs/:jobId/analytics',
+  asyncHandler(async (req, res) => {
+    const parsedId = JobIdParamSchema.safeParse(req.params.jobId);
+    if (!parsedId.success) {
+      return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
+    }
+    const jobId = parsedId.data;
+
+    const jobRes = await pool.query(
+      `SELECT id, project_id, status, soft_conflict_weight FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (jobRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Job not found' });
+    }
+    const job = jobRes.rows[0];
+
+    const { rows: allocations } = await pool.query(
+      `SELECT id, fet_activity_id, day_name, hour_name, room_name, building_name, subject_name, teachers, students, duration FROM timetable_allocations WHERE job_id = $1 ORDER BY day_name, hour_name, fet_activity_id`,
+      [jobId]
+    );
+
+    if (!job.project_id) {
+      return res.status(400).json({ error: 'Job is not linked to a persisted Neon DB project' });
+    }
+
+    const projectId = job.project_id;
+
+    const [daysRes, hoursRes, roomsRes, teachersRes, setsRes] = await Promise.all([
+      pool.query(`SELECT * FROM project_days WHERE project_id = $1 ORDER BY sort_order`, [projectId]),
+      pool.query(`SELECT * FROM project_hours WHERE project_id = $1 ORDER BY sort_order`, [projectId]),
+      pool.query(`SELECT * FROM rooms WHERE project_id = $1 ORDER BY name`, [projectId]),
+      pool.query(`SELECT * FROM teachers WHERE project_id = $1 ORDER BY name`, [projectId]),
+      pool.query(`SELECT * FROM student_sets WHERE project_id = $1 ORDER BY level, name`, [projectId]),
+    ]);
+
+    const days = daysRes.rows.map((r) => r.name);
+    const hours = hoursRes.rows.map((r) => r.name);
+    const hourIndex: Record<string, number> = {};
+    hours.forEach((h, i) => (hourIndex[h] = i));
+
+    const teachers = teachersRes.rows.map((r) => r.name);
+    const studentSets = setsRes.rows.map((r) => r.name);
+
+    const allocs = allocations.map((r) => ({
+      id: r.id,
+      activityId: r.fet_activity_id,
+      day: r.day_name,
+      hour: r.hour_name,
+      room: r.room_name,
+      duration: Number(r.duration ?? 1),
+      subject: r.subject_name,
+      teachers: Array.isArray(r.teachers) ? (r.teachers as string[]) : [],
+      students: Array.isArray(r.students) ? (r.students as string[]) : [],
+      building: r.building_name,
+    }));
+
+    const occupancy = computeRoomOccupancy(allocs, days, hours, roomsRes.rows.length);
+    const workload = computeTeacherWorkload(allocs, teachers);
+    const gaps = computeStudentGaps(allocs, studentSets, days, hourIndex);
+    const qualityIndex = computeTimetableQualityIndex(occupancy.utilizationPercent, workload.equityScore, gaps.totalGaps, gaps.averageGap);
+
+    return res.json({
+      jobId,
+      projectId,
+      status: job.status,
+      computedAt: new Date().toISOString(),
+      roomOccupancy: {
+        days,
+        hours,
+        matrix: occupancy.matrix,
+        totalSlots: occupancy.totalSlots,
+        usedSlots: occupancy.usedCount,
+        unusedSlots: occupancy.unusedSlots,
+        utilizationPercent: Math.round(occupancy.utilizationPercent * 100) / 100,
+      },
+      teacherWorkload: {
+        perTeacher: workload.perTeacher,
+        teacherCount: workload.teacherCount,
+        meanWorkload: Math.round(workload.meanWorkload * 100) / 100,
+        varianceWorkload: Math.round(workload.varianceWorkload * 100) / 100,
+        stdDevWorkload: Math.round(workload.stdDevWorkload * 100) / 100,
+        coefficientOfVariation: Math.round(workload.cv * 100) / 100,
+        equityScore: Math.round(workload.equityScore * 100) / 100,
+      },
+      studentGaps: {
+        gapHistogram: gaps.gapHistogram,
+        totalGaps: gaps.totalGaps,
+        averageGap: Math.round(gaps.averageGap * 100) / 100,
+      },
+      qualityIndex,
+    });
+  })
+);
+
+function computeRoomOccupancy(
+  allocs: { day: string; hour: string; room: string }[],
+  days: string[],
+  hours: string[],
+  roomCount: number
+) {
+  const matrix: Record<string, Record<string, string[]>> = {};
+  const usedSlots = new Set<string>();
+  for (const d of days) {
+    matrix[d] = {};
+    for (const h of hours) matrix[d][h] = [];
+  }
+  for (const a of allocs) {
+    if (!a.room) continue;
+    if (!matrix[a.day]?.[a.hour]) continue;
+    matrix[a.day][a.hour].push(a.room);
+    usedSlots.add(`${a.day}|${a.hour}|${a.room}`);
+  }
+  const totalSlots = days.length * hours.length * Math.max(roomCount, 1);
+  const usedCount = usedSlots.size;
+  const unusedSlots = Math.max(totalSlots - usedCount, 0);
+  const utilizationPercent = totalSlots > 0 ? (usedCount / totalSlots) * 100 : 0;
+  return { matrix, totalSlots, usedCount, unusedSlots, utilizationPercent };
+}
+
+function computeTeacherWorkload(
+  allocs: { teachers: string[]; duration: number }[],
+  teachers: string[]
+) {
+  const perTeacher: Record<string, number> = {};
+  for (const t of teachers) perTeacher[t] = 0;
+  for (const a of allocs) {
+    for (const t of a.teachers) {
+      perTeacher[t] = (perTeacher[t] ?? 0) + a.duration;
+    }
+  }
+  const hw = Object.values(perTeacher);
+  const teacherCount = hw.length;
+  const meanWorkload = teacherCount > 0 ? hw.reduce((a, b) => a + b, 0) / teacherCount : 0;
+  const varianceWorkload =
+    teacherCount > 0 ? hw.reduce((a, b) => a + (b - meanWorkload) ** 2, 0) / teacherCount : 0;
+  const stdDevWorkload = Math.sqrt(varianceWorkload);
+  const cv = meanWorkload > 0 ? stdDevWorkload / meanWorkload : 0;
+  const equityScore = meanWorkload > 0 ? 1 / (1 + cv) : 1;
+  return { perTeacher, teacherCount, meanWorkload, varianceWorkload, stdDevWorkload, cv, equityScore };
+}
+
+function computeStudentGaps(
+  allocs: { day: string; hour: string; students: string[]; duration: number }[],
+  studentSets: string[],
+  days: string[],
+  hourIndex: Record<string, number>
+) {
+  const gapHistogram: Record<number, number> = {};
+  let totalGaps = 0;
+  let gapSum = 0;
+  for (const setName of studentSets) {
+    const setAllocs = allocs.filter((a) => a.students.includes(setName));
+    for (const d of days) {
+      const dayAllocs = setAllocs.filter((a) => a.day === d);
+      dayAllocs.sort((x, y) => (hourIndex[x.hour] ?? 0) - (hourIndex[y.hour] ?? 0));
+      for (let i = 1; i < dayAllocs.length; i++) {
+        const prev = hourIndex[dayAllocs[i - 1].hour] ?? 0;
+        const curr = hourIndex[dayAllocs[i].hour] ?? 0;
+        const gap = curr - prev - dayAllocs[i - 1].duration;
+        if (gap > 0) {
+          gapHistogram[gap] = (gapHistogram[gap] ?? 0) + 1;
+          totalGaps++;
+          gapSum += gap;
+        }
+      }
+    }
+  }
+  const averageGap = totalGaps > 0 ? gapSum / totalGaps : 0;
+  return { gapHistogram, totalGaps, averageGap };
+}
+
+function computeTimetableQualityIndex(
+  utilizationPercent: number,
+  equityScore: number,
+  totalGaps: number,
+  averageGap: number
+): number {
+  const placementComponent = 0.30 * 100;
+  const utilizationComponent = 0.20 * Math.min(utilizationPercent / 100, 1) * 100;
+  const equityComponent = 0.25 * equityScore * 100;
+  const gapComponent = 0.25 * (totalGaps === 0 ? 100 : Math.max(0, 100 - averageGap * 10));
+  let tqi = placementComponent + utilizationComponent + equityComponent + gapComponent;
+  return Math.max(0, Math.min(100, Math.round(tqi)));
+}
 
 const LockBodySchema = z.object({
   activityIds: z.array(z.number().int().positive()).optional(),
