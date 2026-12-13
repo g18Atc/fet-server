@@ -29,10 +29,10 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies cleanly
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: TypeScript typecheck
-        run: npx tsc --noEmit
+        run: ./node_modules/.bin/tsc --noEmit
 
       - name: Run test suite
         run: npm test
