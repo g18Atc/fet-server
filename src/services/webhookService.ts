@@ -57,7 +57,10 @@ export function validateWebhookUrl(rawUrl: string): { ok: true; url: string } | 
     return { ok: false, reason: 'Webhook URL must use HTTPS' };
   }
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const rawHost = parsed.hostname;
+  const host = (
+    rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
+  ).toLowerCase();
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
     return { ok: false, reason: 'Local or internal hostnames are not permitted for webhooks' };
   }
