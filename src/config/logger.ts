@@ -17,6 +17,8 @@ declare global {
 export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
+  'authorization',
+  'cookie',
   'password',
   'passwordHash',
   'token',

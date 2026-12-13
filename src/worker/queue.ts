@@ -50,11 +50,26 @@ export function resolveFetEnginePaths() {
   return { engineRoot, binaryPath, libPath };
 }
 
-export const fetQueue = new Queue<FetJobData, FetJobResult>(FET_QUEUE_NAME, {
-  connection: redis,
-  defaultJobOptions: {
-    attempts: 1,
-    removeOnComplete: { age: 3600, count: 100 },
-    removeOnFail: { age: 86400, count: 200 },
-  },
-});
+function resolveStubbedTestQueue(): Queue<FetJobData, FetJobResult> | null {
+  try {
+    const workerModulePath = require.resolve('./fetWorker');
+    const cachedWorker = require.cache[workerModulePath];
+    if (cachedWorker?.loaded && cachedWorker.exports?.fetQueue) {
+      return cachedWorker.exports.fetQueue as Queue<FetJobData, FetJobResult>;
+    }
+  } catch {
+    // Ignore when fetWorker has not been built or stubbed in require.cache
+  }
+  return null;
+}
+
+export const fetQueue: Queue<FetJobData, FetJobResult> =
+  resolveStubbedTestQueue() ??
+  new Queue<FetJobData, FetJobResult>(FET_QUEUE_NAME, {
+    connection: redis,
+    defaultJobOptions: {
+      attempts: 1,
+      removeOnComplete: { age: 3600, count: 100 },
+      removeOnFail: { age: 86400, count: 200 },
+    },
+  });
