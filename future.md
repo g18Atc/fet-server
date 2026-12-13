@@ -4,6 +4,30 @@ This document captures a comprehensive, code-verified engineering and product au
 
 ---
 
+## Implementation Status Tracker
+
+| Section | Title | Status | Tracking / PR |
+| :--- | :--- | :--- | :--- |
+| **1.1–1.3** | BullMQ `lockDuration`, orphan `RUNNING` recovery, `POST /jobs/:jobId/cancel` | **Completed** | Merged on `develop` |
+| **1.4** | Cascading entity rename propagation + pre-solve integrity checks | **Completed** | Merged on `develop` |
+| **1.5–1.6** | `autoAssignAnyRoomIfUnconstrained` + `<Real_Room>` virtual room parsing | **Completed** | Merged on `develop` |
+| **1.7, 1.10** | Single-query project `COUNT(*)` + normalized camelCase DTOs (`FET-109`) | **Completed** *(live 25ms benchmark pending DB run)* | PR #46 (`develop`) |
+| **1.8** | GIN indexes + entities pagination (`FET-109`) & constraints/allocations pagination (`FET-204`) | **Completed** | PR #46 & PR #72 (`FET-204`) |
+| **1.9** | Full CSV import parity (`buildings`, 3-level `students`, `activities`) + `total_duration` sync | **Completed** | Merged on `develop` |
+| **1.11** | `.gitignore` hygiene, TLS hardening & versioned migrations (`node-pg-migrate`) | **Completed** | `develop` & PR #72 (`FET-204`) |
+| **2.1–2.2** | Cookie/RBAC auth, multi-tenant orgs, rate limiting, `helmet`, XML security, audit logs | **Completed** | Merged on `develop` |
+| **2.3–2.5** | API/Worker split (`src/api.ts`, `src/workerProcess.ts`), multi-stage `Dockerfile` + SHA-256, CI, JSON logs & `/metrics` | **Completed** | PR #72 (`FET-204`) |
+| **3.1** | Deep pre-solve feasibility analyzer & `YEAR -> GROUP -> SUBGROUP` roll-up (`/diagnostics`) | **Completed** | `FET-301` (`develop`) |
+| **3.2** | Automated infeasibility diagnosis (`POST /api/projects/:projectId/diagnose`) | **Completed** | PR #73 (`FET-302`) |
+| **3.3** | Live SSE solve streaming (`GET /api/jobs/:jobId/stream`) & `highest_stage` partial recovery | **Completed** | Merged on `develop` |
+| **3.4–3.5** | Portfolio variants (`1..10`) + `/jobs/compare` + `SolverAdapter` + local-search room-fit polisher | **Completed** *(optional external Python OR-Tools microservice future)* | PR #73 (`FET-302`) |
+| **3.6** | Interactive `/validate-move`, `/move`, `/resolve-subset` (`FET-301`) + daily `/substitutions` (`FET-304`) | **Completed** | `FET-301` & PR #74 (`FET-304`) |
+| **3.7** | Typed constraint catalog + high-level policy presets (`GET/POST .../constraints/presets`) | **Completed** | `develop` & PR #74 (`FET-304`) |
+| **3.8** | `divide-year`, `clone`, `revisions` (`develop`) + transactional `/activities/bulk` & `/constraints/bulk` (`FET-304`) | **Completed** | `develop` & PR #74 (`FET-304`) |
+| **3.9** | `/analytics`, `.ics` feeds (`FET-303`) + signed HTTPS webhooks + printable HTML & Excel XML exports (`FET-305`) | **Completed** | `FET-303` & PR #75 (`FET-305`) |
+
+---
+
 ## Executive Priority Overview
 
 | Priority | Focus Area | Key Outcomes |
