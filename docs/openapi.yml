@@ -1595,6 +1595,33 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /api/projects/{projectId}/activities/bulk:
+    post:
+      tags: [Entities]
+      operationId: bulkMutateActivities
+      summary: Transactional Bulk Create, Update, or Delete Activities
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkActivitiesRequest"
+      responses:
+        "200":
+          description: Bulk update or delete result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "201":
+          description: Bulk create result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
   /api/projects/{projectId}/constraints:
     get:
       tags: [Constraints]
@@ -2193,6 +2220,106 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ResolveSubsetResponse"
+
+  /api/jobs/{jobId}/substitutions:
+    post:
+      tags: [Jobs & Views]
+      operationId: recommendJobSubstitutions
+      summary: Recommend Free Qualified Substitute Teachers and Replacement Rooms
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubstitutionRequest"
+      responses:
+        "200":
+          description: Ranked substitute teachers and replacement rooms per impacted slot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubstitutionResponse"
+        "400":
+          description: Invalid substitution request or unlinked job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Job not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/constraints/presets:
+    get:
+      tags: [Constraints]
+      operationId: listConstraintPresets
+      summary: List High-Level Constraint Policy Presets
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Available high-level constraint preset descriptors
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      tags: [Constraints]
+      operationId: applyConstraintPreset
+      summary: Expand and Apply (or Preview) a High-Level Constraint Policy Preset
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyConstraintPresetRequest"
+      responses:
+        "200":
+          description: Dry-run preset expansion preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "201":
+          description: Expanded constraints persisted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
+  /api/projects/{projectId}/constraints/bulk:
+    post:
+      tags: [Constraints]
+      operationId: bulkMutateConstraints
+      summary: Transactional Bulk Create, Toggle/Reweight, or Delete Constraints
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkConstraintsRequest"
+      responses:
+        "200":
+          description: Bulk update or delete result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+        "201":
+          description: Bulk create result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
 
 components:
   securitySchemes:
@@ -3313,3 +3440,62 @@ components:
         status: { type: string, enum: [PENDING] }
         pinnedCount: { type: integer }
         unlockedCount: { type: integer }
+
+    SubstitutionRequest:
+      type: object
+      required: [day]
+      properties:
+        day: { type: string }
+        hour: { type: string }
+        absentTeacher: { type: string }
+        unavailableRoom: { type: string }
+        limit: { type: integer, minimum: 1, maximum: 20, default: 5 }
+
+    SubstitutionResponse:
+      type: object
+      required: [jobId, projectId, day, impactedCount, recommendations]
+      properties:
+        jobId: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        day: { type: string }
+        hour: { type: string, nullable: true }
+        absentTeacher: { type: string, nullable: true }
+        unavailableRoom: { type: string, nullable: true }
+        impactedCount: { type: integer }
+        recommendations:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+
+    ApplyConstraintPresetRequest:
+      type: object
+      required: [presetId]
+      properties:
+        presetId: { type: string }
+        params: { $ref: "#/components/schemas/GenericObject" }
+        dryRun: { type: boolean, default: false }
+
+    BulkActivitiesRequest:
+      type: object
+      required: [operation]
+      properties:
+        operation: { type: string, enum: [create, update, delete] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    BulkConstraintsRequest:
+      type: object
+      required: [operation]
+      properties:
+        operation: { type: string, enum: [create, update, delete] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        ids:
+          type: array
+          items: { type: string, format: uuid }
+        active: { type: boolean }
+        weightPercentage: { type: number, minimum: 0, maximum: 100 }

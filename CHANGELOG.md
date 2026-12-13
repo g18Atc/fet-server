@@ -5,6 +5,12 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Added
+- **Daily Teacher & Room Substitution Recommender (`FET-304`, `src/services/substitutionService.ts`, `src/server.ts`):**
+  - Added `POST /api/jobs/:jobId/substitutions` ranking free qualified substitute teachers (subject match, weekly/daily workload equity) and available replacement rooms (cohort capacity fit, virtual-room `<Real_Room>` conflict avoidance, same-building preference).
+- **High-Level Constraint Policy Presets (`FET-304`, `src/services/constraintPresets.ts`, `src/routes/constraints.ts`):**
+  - Added `GET /api/projects/:projectId/constraints/presets` and `POST /api/projects/:projectId/constraints/presets` (with `dryRun` preview mode) expanding curated academic policies into schema-validated FET constraints.
+- **Transactional Bulk Operations (`FET-304`, `src/routes/entities.ts`, `src/routes/constraints.ts`):**
+  - Added `POST /api/projects/:projectId/activities/bulk` and `POST /api/projects/:projectId/constraints/bulk` supporting atomic `create`, `update`, and `delete` batches (including sibling `total_duration` sync).
 - **Cookie-Backed RBAC Authentication & Project Access Control (`src/routes/auth.ts`, `src/middleware/auth.ts`, `src/services/authService.ts`):**
   - Added `users`, `sessions`, and `project_memberships` tables in `db/schema.sql` and `src/config/db.ts` (16 tables total).
   - Added `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, and `POST /api/auth/logout` with scrypt password hashing and `httpOnly` `fet.session` cookies.
