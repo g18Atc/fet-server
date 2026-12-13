@@ -72,6 +72,83 @@ export function parseBody<S extends z.ZodTypeAny>(
   return parsed.data;
 }
 
+const OptionalPaginationSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  search: z.string().trim().max(200).optional(),
+});
+
+export interface OptionalPagination {
+  enabled: boolean;
+  limit: number;
+  offset: number;
+  search?: string;
+}
+
+export function parseOptionalPagination(req: Request, res: Response): OptionalPagination | null {
+  const parsed = OptionalPaginationSchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Invalid pagination parameters',
+      details: parsed.error.flatten(),
+    });
+    return null;
+  }
+  const enabled = ['limit', 'offset', 'search'].some((key) => req.query[key] !== undefined);
+  return {
+    enabled,
+    limit: parsed.data.limit ?? 50,
+    offset: parsed.data.offset ?? 0,
+    search: parsed.data.search,
+  };
+}
+
+export async function runPaginatedQuery(opts: {
+  table: string;
+  whereSql: string;
+  params: unknown[];
+  orderBy: string;
+  pagination: OptionalPagination;
+}) {
+  const { table, whereSql, params, orderBy, pagination } = opts;
+  let total = 0;
+  let pageSql = '';
+  const pageParams = [...params];
+
+  if (pagination.enabled) {
+    const countRes = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM ${table} WHERE ${whereSql}`,
+      params
+    );
+    total = Number(countRes.rows[0]?.total ?? 0);
+    pageParams.push(pagination.limit, pagination.offset);
+    pageSql = ` LIMIT $${pageParams.length - 1} OFFSET $${pageParams.length}`;
+  }
+
+  const { rows } = await pool.query(
+    `SELECT * FROM ${table} WHERE ${whereSql} ORDER BY ${orderBy}${pageSql}`,
+    pageParams
+  );
+
+  if (!pagination.enabled) {
+    total = rows.length;
+  }
+
+  return {
+    rows,
+    total,
+    paginationField: pagination.enabled
+      ? {
+          pagination: {
+            limit: pagination.limit,
+            offset: pagination.offset,
+            total,
+          },
+        }
+      : {},
+  };
+}
+
 export interface QueryFilterSpec {
   column: string;
   value: unknown;

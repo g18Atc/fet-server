@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 import { initDb, pool } from './config/db';
+import { requestLoggerMiddleware } from './config/logger';
 import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, RandomSeedSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
@@ -59,8 +60,10 @@ import {
   buildQueryFilters,
   enqueueJob,
   parseBody,
+  parseOptionalPagination,
   parseUuidParam,
   QueueUnavailableError,
+  runPaginatedQuery,
   withTransaction,
 } from './routes/utils';
 
@@ -100,11 +103,12 @@ const corsOptions: cors.CorsOptions = {
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'],
+  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'X-Request-Id'],
 };
 
 app.use(helmet());
 app.use(cors(corsOptions));
+app.use(requestLoggerMiddleware);
 
 // Normalize accidental double slashes from client baseUrl trailing slashes
 app.use((req, _res, next) => {
@@ -183,6 +187,7 @@ export const EXAMPLES_REGISTRY: ExampleEntry[] = [
 const API_DIRECTORY_ENDPOINTS = `
 GET | /health | Liveness probe
 GET | /health/ready | Deep readiness probe
+GET | /metrics | Prometheus operational metrics
 GET | /api/fet/catalog | FET 7.14.0 engine limits, modes & constraint catalog
 GET | /api/projects | List all timetable projects in Neon DB
 POST | /api/projects | Create project or ingest JSON payload into Neon DB
@@ -1154,7 +1159,10 @@ app.get(
       return res.status(400).json({ error: 'Invalid jobId format (expected UUID)' });
     }
 
-    const { whereSql, params } = buildQueryFilters('job_id', parsedId.data, [
+    const pagination = parseOptionalPagination(req, res);
+    if (!pagination) return;
+
+    const { whereSql: baseWhereSql, params: baseParams } = buildQueryFilters('job_id', parsedId.data, [
       { column: 'day_name', value: req.query.day ? String(req.query.day) : undefined },
       { column: 'room_name', value: req.query.room ? String(req.query.room) : undefined },
       { column: 'building_name', value: req.query.building ? String(req.query.building) : undefined },
@@ -1163,14 +1171,25 @@ app.get(
       { column: 'students', value: req.query.student, mode: 'jsonb-array' },
     ]);
 
-    const { rows } = await pool.query(
-      `SELECT * FROM timetable_allocations WHERE ${whereSql} ORDER BY day_name, hour_name, fet_activity_id`,
-      params
-    );
+    const params = [...baseParams];
+    let whereSql = baseWhereSql;
+    if (pagination.search) {
+      params.push(`%${pagination.search}%`);
+      whereSql = `${baseWhereSql} AND (subject_name ILIKE $${params.length} OR COALESCE(room_name, '') ILIKE $${params.length} OR COALESCE(building_name, '') ILIKE $${params.length})`;
+    }
+
+    const { rows, total, paginationField } = await runPaginatedQuery({
+      table: 'timetable_allocations',
+      whereSql,
+      params,
+      orderBy: 'day_name, hour_name, fet_activity_id',
+      pagination,
+    });
 
     return res.json({
       jobId: parsedId.data,
-      count: rows.length,
+      count: total,
+      ...paginationField,
       allocations: rows.map((r) => ({
         id: r.id,
         activityId: r.fet_activity_id,

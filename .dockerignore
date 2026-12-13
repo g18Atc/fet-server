@@ -1,0 +1,11 @@
+node_modules/
+dist/
+fet-engine/
+.env
+.env.*
+.git/
+*.log
+*.tar.xz
+tests/
+docs/
+postman/
