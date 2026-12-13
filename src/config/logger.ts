@@ -39,8 +39,10 @@ export function createLogger(
     },
     base: {
       service: process.env.SERVICE_NAME || 'fet-server',
-      role: process.env.PROCESS_ROLE || 'all',
     },
+    mixin: () => ({
+      role: process.env.PROCESS_ROLE || 'all',
+    }),
     formatters: {
       level: (label) => ({ level: label }),
     },

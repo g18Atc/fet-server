@@ -1,4 +1,4 @@
-import { Queue, Worker, Job } from 'bullmq';
+import { Worker, Job } from 'bullmq';
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';
@@ -8,11 +8,21 @@ import { pool } from '../config/db';
 import { recordSolveOutcome } from '../config/metrics';
 import { createChildLogger, logError } from '../config/logger';
 import { resolveWorkerConcurrency } from './workerConfig';
+import {
+  FET_QUEUE_NAME,
+  fetQueue,
+  resolveFetEnginePaths,
+  type FetJobData,
+  type FetJobResult,
+  type RandomSeedConfig,
+} from './queue';
 
-export { resolveWorkerConcurrency };
+export { FET_QUEUE_NAME, fetQueue, resolveFetEnginePaths, resolveWorkerConcurrency };
+export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
+import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -26,21 +36,8 @@ import {
   parseHighestStageSnapshot,
 } from './highestStageParser';
 import { publishJobEvent } from './jobProgressBus';
-import {
-  createSolverProgressTracker,
-  type PartialScheduleSnapshot,
-  type SolverLogEntry,
-  type UnplacedActivityDiagnostic,
-} from './solverProgress';
-import {
-  buildEnrichedTimetable,
-  EnrichedTimetableResult,
-  parseActivitiesXml,
-  ScheduledSlot,
-  SoftConflictsReport,
-} from '../xml/fetParser';
+import { createSolverProgressTracker } from './solverProgress';
 
-export const FET_QUEUE_NAME = 'fet-generation-queue';
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
 
@@ -90,55 +87,6 @@ export function buildFetArgs(
 
   return args;
 }
-
-export interface RandomSeedConfig {
-  s10: number;
-  s11: number;
-  s12: number;
-  s20: number;
-  s21: number;
-  s22: number;
-}
-
-export interface FetJobData {
-  jobId: string;
-  projectId?: string;
-  rawXml: string;
-  timeLimitSeconds?: number;
-  randomSeed?: RandomSeedConfig;
-}
-
-export interface FetJobResult {
-  schedule: ScheduledSlot[];
-  views: EnrichedTimetableResult['views'];
-  summary: EnrichedTimetableResult['summary'];
-  softConflicts: SoftConflictsReport;
-  rawActivitiesXml: string;
-  logs: string;
-  partialSchedule?: PartialScheduleSnapshot | null;
-  unplacedActivityIds?: number[];
-  unplacedActivities?: UnplacedActivityDiagnostic[];
-  highestStage?: number;
-  placedActivities?: number;
-  totalActivities?: number;
-  structuredLogs?: SolverLogEntry[];
-}
-
-export function resolveFetEnginePaths() {
-  const engineRoot = path.resolve(process.cwd(), 'fet-engine');
-  const binaryPath = process.env.FET_CL_PATH || path.join(engineRoot, 'bin', 'fet-cl');
-  const libPath = path.join(engineRoot, 'lib');
-  return { engineRoot, binaryPath, libPath };
-}
-
-export const fetQueue = new Queue<FetJobData, FetJobResult>(FET_QUEUE_NAME, {
-  connection: redis,
-  defaultJobOptions: {
-    attempts: 1,
-    removeOnComplete: { age: 3600, count: 100 },
-    removeOnFail: { age: 86400, count: 200 },
-  },
-});
 
 function appendCappedLog(current: string, chunk: Buffer): string {
   const combined = current + chunk.toString('utf8');

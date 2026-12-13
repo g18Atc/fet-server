@@ -5,7 +5,7 @@ import { pool } from '../config/db';
 import { logError } from '../config/logger';
 import { isRedisReady, withTimeout } from '../config/redis';
 import { resolveProject } from '../services/projectService';
-import { fetQueue, RandomSeedConfig } from '../worker/fetWorker';
+import { fetQueue, RandomSeedConfig } from '../worker/queue';
 import { JobIdParamSchema } from '../xml/schema';
 
 export class QueueUnavailableError extends Error {

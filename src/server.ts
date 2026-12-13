@@ -19,12 +19,7 @@ import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, RandomSeedSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
-import {
-  fetQueue,
-  RandomSeedConfig,
-  reconcileOrphanedRunningJobs,
-  startFetWorker,
-} from './worker/fetWorker';
+import { fetQueue, RandomSeedConfig } from './worker/queue';
 import { cancelActiveFetProcess } from './worker/processControl';
 import {
   getLatestJobProgress,
@@ -1991,6 +1986,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function bootstrap() {
   await initDb();
+  const { reconcileOrphanedRunningJobs, startFetWorker } = await import('./worker/fetWorker');
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ startup recovery');
     const reconciledCount = await reconcileOrphanedRunningJobs();

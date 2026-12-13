@@ -9,7 +9,10 @@ import {
   startFetWorker,
 } from './worker/fetWorker';
 
-async function startWorkerProcess() {
+export async function startWorkerProcess() {
+  if (!process.env.PROCESS_ROLE) {
+    process.env.PROCESS_ROLE = 'worker';
+  }
   await initDb();
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ worker readiness');
@@ -23,11 +26,11 @@ async function startWorkerProcess() {
   const worker = startFetWorker({ concurrency });
   logInfo('worker_process_started', {
     concurrency,
-    role: process.env.PROCESS_ROLE || 'worker',
+    role: process.env.PROCESS_ROLE,
   });
 
   let draining = false;
-  const stopWorker = async (signal: string) => {
+  const shutdown = async (signal: string) => {
     if (draining) return;
     draining = true;
     logInfo('worker_shutdown_started', { signal });
@@ -35,8 +38,10 @@ async function startWorkerProcess() {
     process.exit(0);
   };
 
-  process.on('SIGINT', () => void stopWorker('SIGINT'));
-  process.on('SIGTERM', () => void stopWorker('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  return { worker, concurrency, shutdown };
 }
 
 if (require.main === module) {

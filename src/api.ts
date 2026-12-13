@@ -3,18 +3,21 @@ import { initDb, pool } from './config/db';
 import { logError, logInfo } from './config/logger';
 import { redis } from './config/redis';
 import { app } from './server';
-import { fetQueue } from './worker/fetWorker';
+import { fetQueue } from './worker/queue';
 
-const PORT = Number(process.env.PORT) || 3000;
+const DEFAULT_PORT = Number(process.env.PORT) || 3000;
 
-async function startApiServer() {
+export async function startApiServer(port = DEFAULT_PORT) {
+  if (!process.env.PROCESS_ROLE) {
+    process.env.PROCESS_ROLE = 'api';
+  }
   await initDb();
-  const httpServer = app.listen(PORT, () => {
-    logInfo('api_server_started', { port: PORT, role: process.env.PROCESS_ROLE || 'api' });
+  const httpServer = app.listen(port, () => {
+    logInfo('api_server_started', { port, role: process.env.PROCESS_ROLE });
   });
 
   let closing = false;
-  const handleSignal = async (signal: string) => {
+  const shutdown = async (signal: string) => {
     if (closing) return;
     closing = true;
     logInfo('api_server_shutdown_started', { signal });
@@ -24,8 +27,10 @@ async function startApiServer() {
     });
   };
 
-  process.on('SIGINT', () => void handleSignal('SIGINT'));
-  process.on('SIGTERM', () => void handleSignal('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  return { httpServer, shutdown };
 }
 
 if (require.main === module) {

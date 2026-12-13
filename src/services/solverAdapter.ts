@@ -1,4 +1,4 @@
-import type { RandomSeedConfig } from '../worker/fetWorker';
+import type { RandomSeedConfig } from '../worker/queue';
 
 export type SolverEngineName = 'fet-cl';
 
