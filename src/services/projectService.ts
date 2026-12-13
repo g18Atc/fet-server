@@ -18,12 +18,19 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function slugify(input: string): string {
-  const base = input
+  const normalized = input
     .toLowerCase()
     .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 90);
+    .replace(/[^a-z0-9]+/g, '-');
+  let start = 0;
+  let end = normalized.length;
+  while (start < end && normalized.charCodeAt(start) === 45) {
+    start += 1;
+  }
+  while (end > start && normalized.charCodeAt(end - 1) === 45) {
+    end -= 1;
+  }
+  const base = normalized.slice(start, end).slice(0, 90);
   return base || `project-${randomUUID().slice(0, 8)}`;
 }
 

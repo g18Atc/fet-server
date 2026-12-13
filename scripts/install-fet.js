@@ -220,10 +220,18 @@ async function fetchAvailableArchiveName() {
   }
 }
 
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function candidateUrls(archiveName, mirrorEnv = process.env.FET_MIRROR_URLS) {
   const customMirrors = String(mirrorEnv || '')
     .split(',')
-    .map((entry) => entry.trim().replace(/\/+$/, ''))
+    .map((entry) => stripTrailingSlashes(entry.trim()))
     .filter((entry) => entry.length > 0)
     .map((base) => `${base}/${archiveName}`);
 
@@ -322,7 +330,7 @@ async function installFet() {
           );
         }
         if (!names.includes(FALLBACK_ARCHIVE)) names.push(FALLBACK_ARCHIVE);
-        urls = names.flatMap(candidateUrls);
+        urls = names.flatMap((archiveName) => candidateUrls(archiveName));
       }
       archivePath = await downloadArchive(urls, tempDir);
     }
