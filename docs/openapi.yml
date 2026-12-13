@@ -1817,6 +1817,88 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /api/projects/{projectId}/webhooks:
+    get:
+      tags: [Projects]
+      operationId: listProjectWebhooks
+      summary: List Signed Outgoing Webhooks for Project
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      responses:
+        "200":
+          description: Webhook subscriptions (with masked signing keys)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookListResponse"
+    post:
+      tags: [Projects]
+      operationId: createProjectWebhook
+      summary: Register Signed Outgoing HTTPS Webhook
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhookRequest"
+      responses:
+        "201":
+          description: Webhook registered (signingKey returned once on creation)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDTO"
+        "400":
+          description: Invalid or disallowed webhook URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/projects/{projectId}/webhooks/{webhookId}:
+    patch:
+      tags: [Projects]
+      operationId: updateProjectWebhook
+      summary: Update Project Webhook Subscription
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: webhookId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Webhook updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDTO"
+    delete:
+      tags: [Projects]
+      operationId: deleteProjectWebhook
+      summary: Delete Project Webhook Subscription
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: webhookId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Webhook deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+
   /api/timetables/validate:
     post:
       tags: [Timetables]
@@ -2186,6 +2268,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /api/jobs/{jobId}/export/html:
+    get:
+      tags: [Jobs & Views]
+      operationId: exportJobTimetableHtml
+      summary: Export Printable Branded HTML Timetable Grid
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+        - name: groupBy
+          in: query
+          schema:
+            type: string
+            enum: [master, teacher, students, room]
+            default: master
+        - name: title
+          in: query
+          schema: { type: string }
+        - name: accentColor
+          in: query
+          schema: { type: string, example: "#1e3a8a" }
+      responses:
+        "200":
+          description: Printable HTML5 timetable document
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /api/jobs/{jobId}/export/xlsx:
+    get:
+      tags: [Jobs & Views]
+      operationId: exportJobTimetableExcel
+      summary: Export Multi-Sheet Excel SpreadsheetML Workbook (Master, By Teacher, By Students, By Room)
+      parameters:
+        - $ref: "#/components/parameters/JobIdParam"
+      responses:
+        "200":
+          description: Excel SpreadsheetML multi-sheet workbook
+          content:
+            application/vnd.ms-excel:
+              schema:
+                type: string
 
   /api/jobs/{jobId}/lock:
     post:
@@ -3537,6 +3661,48 @@ components:
         pinnedCount: { type: integer }
         unlockedCount: { type: integer }
 
+    CreateWebhookRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri }
+        events:
+          type: array
+          items:
+            type: string
+            enum: [job.completed, job.failed, timetable.published]
+        active: { type: boolean, default: true }
+        description: { type: string }
+        signingKey: { type: string, minLength: 16 }
+
+    WebhookDTO:
+      type: object
+      required: [id, projectId, url, events, active, description, signingKeyPreview, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        url: { type: string, format: uri }
+        events:
+          type: array
+          items: { type: string }
+        active: { type: boolean }
+        description: { type: string }
+        signingKeyPreview: { type: string }
+        signingKey: { type: string }
+        lastStatusCode: { type: integer, nullable: true }
+        lastTriggeredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    WebhookListResponse:
+      type: object
+      required: [projectId, count, webhooks]
+      properties:
+        projectId: { type: string, format: uuid }
+        count: { type: integer }
+        webhooks:
+          type: array
+          items: { $ref: "#/components/schemas/WebhookDTO" }
     SubstitutionRequest:
       type: object
       required: [day]

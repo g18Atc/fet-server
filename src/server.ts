@@ -36,6 +36,7 @@ import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
 import { entitiesRouter } from './routes/entities';
 import { constraintsRouter } from './routes/constraints';
+import { webhooksRouter } from './routes/webhooks';
 import { authRouter } from './routes/auth';
 import {
   authenticate,
@@ -51,6 +52,11 @@ import {
   validateAllocationMove,
 } from './services/moveService';
 import { recommendSubstitutions } from './services/substitutionService';
+import {
+  ExportGroupBy,
+  renderTimetableExcelXml,
+  renderTimetableHtml,
+} from './services/exportService';
 import {
   compileProjectToFetXml,
   ExtraFetConstraint,
@@ -228,6 +234,7 @@ CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Sub
 CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
 POST | /api/projects/:projectId/activities/bulk | Transactional bulk create, update, or delete activities
 CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+CRUD | /api/projects/:projectId/webhooks | Manage signed outgoing HTTPS webhooks per project
 POST | /api/projects/:projectId/constraints/bulk | Transactional bulk create, toggle/reweight, or delete constraints
 GET/POST | /api/projects/:projectId/constraints/presets | List and expand high-level constraint policy presets
 POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
@@ -243,6 +250,8 @@ GET | /api/jobs/:jobId/stream | Stream real-time SSE solver progress and timeout
 GET | /api/jobs/:jobId/views/:viewType | Get FET perspective view (teachers|students|rooms|days|conflicts)
 GET | /api/jobs/:jobId/allocations | Query normalized solved placements from PostgreSQL
 GET | /api/jobs/:jobId/analytics | Timetable quality KPIs and Timetable Quality Index (0-100)
+GET | /api/jobs/:jobId/export/html | Export printable branded HTML timetable grid
+GET | /api/jobs/:jobId/export/xlsx | Export multi-sheet Excel SpreadsheetML workbook
 POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
 POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
 POST | /api/jobs/:jobId/allocations/:allocationId/validate-move | Validate interactive move across all 6 clash categories
@@ -472,6 +481,7 @@ app.use(fetCatalogRouter);
 app.use(projectsRouter);
 app.use(entitiesRouter);
 app.use(constraintsRouter);
+app.use(webhooksRouter);
 
 async function loadExampleData(entry: ExampleEntry) {
   let jsonPayload: unknown = null;
@@ -1697,6 +1707,106 @@ app.post(
       pinnedCount,
       unlockedCount,
     });
+  })
+);
+
+async function loadJobExportContext(jobId: string, res: Response) {
+  const jobRes = await pool.query<{ id: string; project_id: string | null }>(
+    `SELECT id, project_id FROM timetable_jobs WHERE id = $1`,
+    [jobId]
+  );
+  if (jobRes.rows.length === 0) {
+    res.status(404).json({ error: 'Job not found' });
+    return null;
+  }
+  const job = jobRes.rows[0];
+  let projectName = `Timetable ${job.id.slice(0, 8)}`;
+  let days: string[] = [];
+  let hours: string[] = [];
+
+  if (job.project_id) {
+    const [projRes, dayRes, hourRes] = await Promise.all([
+      pool.query<{ name: string }>(`SELECT name FROM projects WHERE id = $1`, [job.project_id]),
+      pool.query<{ name: string }>(
+        `SELECT name FROM project_days WHERE project_id = $1 ORDER BY sort_order ASC`,
+        [job.project_id]
+      ),
+      pool.query<{ name: string }>(
+        `SELECT name FROM project_hours WHERE project_id = $1 ORDER BY sort_order ASC`,
+        [job.project_id]
+      ),
+    ]);
+    if (projRes.rows[0]?.name) projectName = projRes.rows[0].name;
+    days = dayRes.rows.map((r) => r.name);
+    hours = hourRes.rows.map((r) => r.name);
+  }
+
+  const { rows: allocRows } = await pool.query(
+    `SELECT fet_activity_id, day_name, hour_name, subject_name, teachers, students,
+            activity_tags, room_name, real_rooms, building_name, duration
+     FROM timetable_allocations
+     WHERE job_id = $1
+     ORDER BY day_name ASC, hour_name ASC, fet_activity_id ASC`,
+    [job.id]
+  );
+
+  return {
+    jobId: job.id,
+    projectName,
+    days,
+    hours,
+    allocations: allocRows.map((r) => ({
+      fetActivityId: Number(r.fet_activity_id),
+      dayName: r.day_name,
+      hourName: r.hour_name,
+      subjectName: r.subject_name,
+      teachers: Array.isArray(r.teachers) ? r.teachers : [],
+      students: Array.isArray(r.students) ? r.students : [],
+      activityTags: Array.isArray(r.activity_tags) ? r.activity_tags : [],
+      roomName: r.room_name ?? null,
+      realRooms: Array.isArray(r.real_rooms) ? r.real_rooms : [],
+      buildingName: r.building_name ?? '',
+      duration: Number(r.duration ?? 1),
+    })),
+  };
+}
+
+const VALID_EXPORT_GROUPS = new Set<ExportGroupBy>(['master', 'teacher', 'students', 'room']);
+
+app.get(
+  '/api/jobs/:jobId/export/html',
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const rawGroup = String(req.query.groupBy ?? 'master') as ExportGroupBy;
+    if (!VALID_EXPORT_GROUPS.has(rawGroup)) {
+      return res.status(400).json({ error: 'groupBy must be master, teacher, students, or room' });
+    }
+    const ctx = await loadJobExportContext(jobId, res);
+    if (!ctx) return;
+
+    const html = renderTimetableHtml({
+      ...ctx,
+      groupBy: rawGroup,
+      title: typeof req.query.title === 'string' ? req.query.title : undefined,
+      accentColor: typeof req.query.accentColor === 'string' ? req.query.accentColor : undefined,
+    });
+    return res.type('text/html; charset=utf-8').send(html);
+  })
+);
+
+app.get(
+  '/api/jobs/:jobId/export/xlsx',
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const ctx = await loadJobExportContext(jobId, res);
+    if (!ctx) return;
+
+    const workbookXml = renderTimetableExcelXml(ctx);
+    res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="timetable-${jobId}.xls"`);
+    return res.send(workbookXml);
   })
 );
 

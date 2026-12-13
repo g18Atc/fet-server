@@ -5,10 +5,31 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "https://fet-server-3ke1.onrender.com", "type": "string" },
-    { "key": "projectId", "value": "full-university-ingestion", "type": "string" },
-    { "key": "jobId", "value": "", "type": "string" },
-    { "key": "exampleId", "value": "full-university-ingestion", "type": "string" }
+    {
+      "key": "baseUrl",
+      "value": "https://fet-server-3ke1.onrender.com",
+      "type": "string"
+    },
+    {
+      "key": "projectId",
+      "value": "full-university-ingestion",
+      "type": "string"
+    },
+    {
+      "key": "jobId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "exampleId",
+      "value": "full-university-ingestion",
+      "type": "string"
+    },
+    {
+      "key": "webhookId",
+      "value": "",
+      "type": "string"
+    }
   ],
   "item": [
     {
@@ -18,7 +39,12 @@
           "name": "Register User (Assigns VIEWER)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"newuser@example.com\",\n  \"name\": \"New User\",\n  \"password\": \"Password123!\"\n}"
@@ -30,7 +56,12 @@
           "name": "Login (Seeded Admin)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Admin123!\"\n}"
@@ -40,11 +71,17 @@
         },
         {
           "name": "Get Current Session",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/session" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/auth/session"
+          }
         },
         {
           "name": "Logout (Destroy Session)",
-          "request": { "method": "POST", "url": "{{baseUrl}}/api/auth/logout" }
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/auth/logout"
+          }
         }
       ]
     },
@@ -53,19 +90,38 @@
       "item": [
         {
           "name": "API Directory",
-          "request": { "method": "GET", "url": "{{baseUrl}}/" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/"
+          }
         },
         {
           "name": "Liveness Check",
-          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
         },
         {
           "name": "Deep Readiness Check",
-          "request": { "method": "GET", "url": "{{baseUrl}}/health/ready" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health/ready"
+          }
         },
         {
           "name": "FET 7.14.0 Capabilities & Constraint Catalog",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/fet/catalog" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/fet/catalog"
+          }
+        },
+        {
+          "name": "Prometheus Metrics",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/metrics"
+          }
         }
       ]
     },
@@ -74,21 +130,35 @@
       "item": [
         {
           "name": "List All Seeded & Custom Projects",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects"
+          }
         },
         {
           "name": "List Projects (Paginated & Search)",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects?limit=10&offset=0&search=university" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects?limit=10&offset=0&search=university"
+          }
         },
         {
           "name": "Get Project Details & Counts",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}"
+          }
         },
         {
           "name": "Create Empty Project",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Spring 2027 Engineering\",\n  \"slug\": \"spring-2027-eng\",\n  \"mode\": \"Official\",\n  \"comments\": \"Created via Postman\"\n}"
@@ -98,25 +168,42 @@
         },
         {
           "name": "Get Pre-Solve FET Statistics & Audit",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/statistics" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/statistics"
+          }
         },
         {
           "name": "Export Project as FET 7.14.0 XML",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/export/fet" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/export/fet"
+          }
         },
         {
           "name": "Export Project Snapshot as JSON",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/export/json" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/export/json"
+          }
         },
         {
           "name": "Export Teachers as CSV",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/export/csv/teachers" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/export/csv/teachers"
+          }
         },
         {
           "name": "Import Subjects CSV",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "text/csv" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/csv"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "Name,Long_Name,Code,Comments\nCS501-DistSys,Distributed Systems,CS501,Elective\n"
@@ -142,7 +229,12 @@
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"timeLimitSeconds\": 60,\n  \"variants\": 1\n}"
@@ -152,38 +244,204 @@
         },
         {
           "name": "List Project Jobs",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/jobs" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/jobs"
+          }
         },
         {
           "name": "Get Latest Solved Timetable for Project",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/timetable/latest" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/timetable/latest"
+          }
+        },
+        {
+          "name": "Diagnose Unsolvable Timetable",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/diagnose",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Compare Portfolio Variants",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/jobs/compare"
+          }
+        },
+        {
+          "name": "List Project Webhooks",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/webhooks"
+          }
+        },
+        {
+          "name": "Register Signed HTTPS Webhook",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/webhooks",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"https://hooks.example.edu/fet\",\n  \"events\": [\n    \"job.completed\",\n    \"job.failed\"\n  ],\n  \"description\": \"SIS timetable notification hook\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Update Project Webhook",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/webhooks/{{webhookId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete Project Webhook",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/webhooks/{{webhookId}}"
+          }
         }
       ]
     },
     {
       "name": "FET Data CRUD",
       "item": [
-        { "name": "List Days", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/days" } },
-        { "name": "List Hours", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/hours" } },
-        { "name": "List Buildings", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/buildings" } },
-        { "name": "List Rooms (Real & Virtual)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/rooms" } },
-        { "name": "List Subjects", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/subjects" } },
-        { "name": "List Activity Tags", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activity-tags" } },
-        { "name": "List Teachers", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/teachers" } },
-        { "name": "List Student Hierarchy (Flat + Tree)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/students" } },
-        { "name": "List Students (Paginated Flat + Full Tree)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/students?limit=20&offset=0" } },
-        { "name": "List Activities (Filtered by Tag=Lab)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?tag=Lab" } },
-        { "name": "List Activities (Paginated & Search)", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?limit=20&offset=0&search=CS" } },
+        {
+          "name": "List Days",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/days"
+          }
+        },
+        {
+          "name": "List Hours",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/hours"
+          }
+        },
+        {
+          "name": "List Buildings",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/buildings"
+          }
+        },
+        {
+          "name": "List Rooms (Real & Virtual)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/rooms"
+          }
+        },
+        {
+          "name": "List Subjects",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/subjects"
+          }
+        },
+        {
+          "name": "List Activity Tags",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/activity-tags"
+          }
+        },
+        {
+          "name": "List Teachers",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/teachers"
+          }
+        },
+        {
+          "name": "List Student Hierarchy (Flat + Tree)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/students"
+          }
+        },
+        {
+          "name": "List Students (Paginated Flat + Full Tree)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/students?limit=20&offset=0"
+          }
+        },
+        {
+          "name": "List Activities (Filtered by Tag=Lab)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?tag=Lab"
+          }
+        },
+        {
+          "name": "List Activities (Paginated & Search)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/activities?limit=20&offset=0&search=CS"
+          }
+        },
         {
           "name": "Create Split Activity (2+1h with MinDays)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"subject\": \"CS201-DSA\",\n  \"teachers\": [\"Dr. Alice Morgan\"],\n  \"students\": [\"Y2-CS\"],\n  \"activityTags\": [\"Lecture\"],\n  \"splitDurations\": [2, 1],\n  \"minDaysBetween\": 1,\n  \"minDaysWeight\": 100\n}"
             },
             "url": "{{baseUrl}}/api/projects/{{projectId}}/activities"
+          }
+        },
+        {
+          "name": "Bulk Mutate Activities",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/activities/bulk",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"operation\": \"create\",\n  \"items\": [\n    {\n      \"subject\": \"Math\",\n      \"teachers\": [\n        \"Prof. Ada\"\n      ],\n      \"students\": [\n        \"Y1-CS\"\n      ],\n      \"duration\": 1\n    }\n  ]\n}"
+            }
           }
         }
       ]
@@ -191,19 +449,83 @@
     {
       "name": "Constraints",
       "item": [
-        { "name": "List All Constraints", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints" } },
-        { "name": "List Time Constraints", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints?category=TIME" } },
-        { "name": "List Space Constraints", "request": { "method": "GET", "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints?category=SPACE" } },
+        {
+          "name": "List All Constraints",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints"
+          }
+        },
+        {
+          "name": "List Time Constraints",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints?category=TIME"
+          }
+        },
+        {
+          "name": "List Space Constraints",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints?category=SPACE"
+          }
+        },
         {
           "name": "Add Teacher Max Hours Daily Constraint",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"category\": \"TIME\",\n  \"constraintType\": \"ConstraintTeacherMaxHoursDaily\",\n  \"weightPercentage\": 100,\n  \"active\": true,\n  \"payload\": {\n    \"Teacher_Name\": \"Dr. Alice Morgan\",\n    \"Maximum_Hours_Daily\": 4\n  }\n}"
             },
             "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints"
+          }
+        },
+        {
+          "name": "List High-Level Constraint Presets",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints/presets"
+          }
+        },
+        {
+          "name": "Apply High-Level Constraint Preset",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints/presets",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"presetId\": \"teacher-max-daily-hours\",\n  \"params\": {\n    \"maxHoursDaily\": 5\n  },\n  \"dryRun\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Bulk Mutate Constraints",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/projects/{{projectId}}/constraints/bulk",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"operation\": \"update\",\n  \"ids\": [],\n  \"active\": true,\n  \"weightPercentage\": 95\n}"
+            }
           }
         }
       ]
@@ -211,8 +533,20 @@
     {
       "name": "Examples",
       "item": [
-        { "name": "List Built-In & Official Examples", "request": { "method": "GET", "url": "{{baseUrl}}/api/examples" } },
-        { "name": "Inspect Example Dataset", "request": { "method": "GET", "url": "{{baseUrl}}/api/examples/{{exampleId}}" } },
+        {
+          "name": "List Built-In & Official Examples",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/examples"
+          }
+        },
+        {
+          "name": "Inspect Example Dataset",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/examples/{{exampleId}}"
+          }
+        },
         {
           "name": "Run Example Dataset",
           "event": [
@@ -229,31 +563,127 @@
               }
             }
           ],
-          "request": { "method": "POST", "url": "{{baseUrl}}/api/examples/{{exampleId}}/run" }
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/examples/{{exampleId}}/run"
+          }
         }
       ]
     },
     {
       "name": "Jobs, Views & Lock",
       "item": [
-        { "name": "List Recent Jobs", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs?limit=20" } },
-        { "name": "Get Job Status / Result", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}" } },
-        { "name": "View by Teachers", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/teachers" } },
-        { "name": "View by Students", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/students" } },
-        { "name": "View by Rooms", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/rooms" } },
-        { "name": "View Soft Conflicts", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/conflicts" } },
-        { "name": "Query Normalized Allocations (SQL)", "request": { "method": "GET", "url": "{{baseUrl}}/api/jobs/{{jobId}}/allocations" } },
+        {
+          "name": "List Recent Jobs",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs?limit=20"
+          }
+        },
+        {
+          "name": "Get Job Status / Result",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}"
+          }
+        },
+        {
+          "name": "View by Teachers",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/teachers"
+          }
+        },
+        {
+          "name": "View by Students",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/students"
+          }
+        },
+        {
+          "name": "View by Rooms",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/rooms"
+          }
+        },
+        {
+          "name": "View Soft Conflicts",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/views/conflicts"
+          }
+        },
+        {
+          "name": "Query Normalized Allocations (SQL)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/allocations"
+          }
+        },
         {
           "name": "Lock Solved Timetable (Time & Space)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"lockTime\": true,\n  \"lockSpace\": true\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lockTime\": true,\n  \"lockSpace\": true\n}"
+            },
             "url": "{{baseUrl}}/api/jobs/{{jobId}}/lock"
           }
         },
-        { "name": "Unlock Solved Timetable", "request": { "method": "POST", "url": "{{baseUrl}}/api/jobs/{{jobId}}/unlock" } },
-        { "name": "Delete Job", "request": { "method": "DELETE", "url": "{{baseUrl}}/api/jobs/{{jobId}}" } }
+        {
+          "name": "Unlock Solved Timetable",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/unlock"
+          }
+        },
+        {
+          "name": "Delete Job",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}"
+          }
+        },
+        {
+          "name": "Recommend Teacher & Room Substitutions",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/substitutions",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"day\": \"Monday\",\n  \"absentTeacher\": \"Prof. Ada\",\n  \"limit\": 5\n}"
+            }
+          }
+        },
+        {
+          "name": "Export Printable HTML Timetable",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/export/html?groupBy=master"
+          }
+        },
+        {
+          "name": "Export Multi-Sheet Excel Workbook",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/jobs/{{jobId}}/export/xlsx"
+          }
+        }
       ]
     }
   ]

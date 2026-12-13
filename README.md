@@ -12,8 +12,9 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **Full FET Desktop UI Parity via REST:** Multi-project workspaces (`projects`), ordered `days` & `hours`, `buildings`, real & virtual `rooms`, `subjects`, `activity-tags`, `teachers` (with `qualifiedSubjects` & `targetNumberOfHours`), 3-level student hierarchy (`YEAR -> GROUP -> SUBGROUP`), single & split `activities`, and lossless CRUD for **all 150+ FET time & space constraints**.
 - **Normalized DTOs, Pagination & Indexed Queries (FET-109):** Consistent camelCase DTOs (`id` + `projectId`) across `GET`/`POST`/`PATCH`, optional `?limit=1..200&offset=&search=` pagination (preserving full unpaginated lists by default and returning complete student `tree`), single-query SQL `COUNT(*)` on `GET /api/projects/:projectId`, and 8 PostgreSQL `GIN (jsonb_path_ops)` indexes.
 - **Bidirectional `.fet` XML & CSV Interop:** Import existing `.fet` desktop files directly into Neon DB (`POST /api/projects/import-fet`), import/export CSV (`File → Import/Export CSV`), and compile Neon DB state back into downloadable FET 7.14.0 `.fet` XML.
-- **Pre-Solve FET Statistics & Audits:** Teacher workload vs. target hours, subject/student load, teacher qualification audit, and feasibility warnings (`GET /api/projects/:projectId/statistics`).
-- **Async Engine, Multi-Variant Generation & Lock/Unlock:** Enqueues single or multiple timetable variants (`variants: 1..3`) on BullMQ (`concurrency: 1` for Render Free 512MB RAM), persists normalized solved placements into `timetable_allocations`, serves FET perspective views (`teachers`, `students`, `rooms`, `days`, `conflicts`), and supports permanent time/space `lock` & `unlock`.
+- **Pre-Solve FET Statistics & Feasibility Diagnostics:** Teacher workload vs. target hours, hierarchical `YEAR -> GROUP -> SUBGROUP` roll-ups, pre-solve blockers (`GET /api/projects/:projectId/diagnostics`), and automated infeasibility conflict/relaxation diagnosis (`POST /api/projects/:projectId/diagnose`).
+- **Async Engine, Multi-Seed Portfolio Search & Post-Solve Tools:** Pluggable `SolverAdapter` with parallel portfolio variants (`variants: 1..10`, `GET /api/projects/:projectId/jobs/compare` with Timetable Quality Index), live SSE solve streaming (`GET /api/jobs/:jobId/stream`), interactive clash-checked move/swap (`validate-move`/`move`), targeted subset re-solve, daily substitutions (`/substitutions`), high-level constraint presets (`/constraints/presets`), transactional bulk mutations (`/activities/bulk`, `/constraints/bulk`), signed HTTPS webhooks (`/webhooks`), signed `.ics` feeds, and printable HTML / multi-sheet Excel (`.xls`) exports (`/export/html`, `/export/xlsx`).
+- **Decoupled Operations, Metrics & Migrations (FET-204):** Separate `start:api` and `start:worker` entrypoints, structured logging, Prometheus `/metrics`, checksum-verified FET installer, multi-stage `Dockerfile`, and versioned `node-pg-migrate` database migrations.
 
 ---
 
@@ -24,6 +25,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **PDF API Reference:** [docs/api-endpoints-documentation.pdf](docs/api-endpoints-documentation.pdf)
 - **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
 - **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)
+- **Feature Specs (FET-204, FET-301..305):** `docs/fet-*-srs.md` & `docs/fet-*-sdd.md`
 - **FET-204 Ops, Process Split & CI:** [docs/fet-204-srs.md](docs/fet-204-srs.md) & [docs/fet-204-sdd.md](docs/fet-204-sdd.md)
 - **Future Improvements Roadmap:** [future.md](future.md)
 - **Auth & RBAC Test Credentials:** [docs/AUTH_TEST_CREDENTIALS.md](docs/AUTH_TEST_CREDENTIALS.md)

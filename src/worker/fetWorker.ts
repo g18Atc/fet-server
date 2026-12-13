@@ -11,6 +11,7 @@ import { resolveWorkerConcurrency } from './workerConfig';
 
 export { resolveWorkerConcurrency };
 import { persistSolvedAllocations } from '../services/projectService';
+import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import {
   cancelActiveFetProcess,
@@ -392,6 +393,17 @@ export function startFetWorker(options?: { concurrency?: number }) {
           }
         }
 
+        if (projectId) {
+          dispatchProjectWebhooks(projectId, 'job.completed', {
+            jobId,
+            status: 'DONE',
+            placedActivities: enriched.schedule.length,
+            softConflictWeight: enriched.summary.softConflictWeight,
+          }).catch((hookErr: unknown) => {
+            console.warn(`Webhook dispatch skipped for completed job ${jobId}:`, hookErr);
+          });
+        }
+
         return resultPayload;
       } catch (err: any) {
         const isCancelled = err?.cause instanceof FetJobCancelledError;
@@ -455,6 +467,15 @@ export function startFetWorker(options?: { concurrency?: number }) {
               error: errorMessage,
             })
           );
+        }
+        if (projectId && !isCancelled) {
+          dispatchProjectWebhooks(projectId, 'job.failed', {
+            jobId,
+            status,
+            error: errorMessage,
+          }).catch((hookErr: unknown) => {
+            console.warn(`Webhook dispatch skipped for failed job ${jobId}:`, hookErr);
+          });
         }
         throw err;
       } finally {

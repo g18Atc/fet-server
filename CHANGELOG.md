@@ -5,6 +5,13 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Added
+- **Signed Outgoing Project Webhooks (`FET-305`, `src/routes/webhooks.ts`, `src/services/webhookService.ts`, `src/worker/fetWorker.ts`):**
+  - Added `project_webhooks` schema table (`db/schema.sql`, `src/config/db.ts`, `migrations/1700000000004_project_webhooks.js`) and `GET/POST/PATCH/DELETE /api/projects/:projectId/webhooks`.
+  - Enforced strict HTTPS + SSRF host/IP filtering (`validateWebhookUrl`), `HMAC-SHA256` payload signatures (`X-FET-Signature-256`), masked `signingKeyPreview`, and non-blocking BullMQ worker notifications for `job.completed` and `job.failed`.
+- **Branded HTML & Multi-Sheet Excel Timetable Exports (`FET-305`, `src/services/exportService.ts`, `src/server.ts`):**
+  - Added `GET /api/jobs/:jobId/export/html` (`@media print` styling, `groupBy=master|teacher|students|room`, sanitized hex accent colors) and `GET /api/jobs/:jobId/export/xlsx` (4-sheet Excel SpreadsheetML workbook: `Master`, `By Teacher`, `By Students`, `By Room`).
+- **Roadmap Completion (`future.md`, `README.md`, `postman/fet-timetabling-api.postman_collection.json`, `docs/api-endpoints-documentation.pdf`):**
+  - Synchronized API collections, reference PDF, and roadmap status across FET-204, FET-302, FET-304, and FET-305.
 - **Daily Teacher & Room Substitution Recommender (`FET-304`, `src/services/substitutionService.ts`, `src/server.ts`):**
   - Added `POST /api/jobs/:jobId/substitutions` ranking free qualified substitute teachers (subject match, weekly/daily workload equity) and available replacement rooms (cohort capacity fit, virtual-room `<Real_Room>` conflict avoidance, same-building preference).
 - **High-Level Constraint Policy Presets (`FET-304`, `src/services/constraintPresets.ts`, `src/routes/constraints.ts`):**
