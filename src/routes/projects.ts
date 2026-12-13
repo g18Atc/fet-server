@@ -21,6 +21,7 @@ import {
   slugify,
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
+import { diagnoseProjectInfeasibility } from '../services/diagnoseService';
 import { authorize } from '../middleware/auth';
 import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLimit';
 import { rejectUnsafeXmlBody } from '../xml/xmlSecurity';
@@ -507,6 +508,42 @@ projectsRouter.get(
 
     const diagnostics = await getProjectDiagnostics(project.id);
     return res.json(diagnostics);
+  })
+);
+
+const DiagnoseBodySchema = z.object({
+  jobId: z.string().uuid().optional(),
+});
+
+// Automated infeasibility diagnosis (constraint conflict clustering & relaxation candidates)
+projectsRouter.post(
+  '/api/projects/:projectId/diagnose',
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const body = parseBody(DiagnoseBodySchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const snap = await loadProjectSnapshot(project.id);
+    if (!snap) return res.status(404).json({ error: 'Project not found' });
+
+    const jobQuery = body.jobId
+      ? await pool.query<{ result: any }>(
+          `SELECT result FROM timetable_jobs WHERE id = $1 AND project_id = $2`,
+          [body.jobId, project.id]
+        )
+      : await pool.query<{ result: any }>(
+          `SELECT result FROM timetable_jobs WHERE project_id = $1 AND status IN ('TIMEOUT', 'FAILED') ORDER BY updated_at DESC LIMIT 1`,
+          [project.id]
+        );
+
+    const rawUnplaced = jobQuery.rows[0]?.result?.unplacedActivityIds;
+    const unplacedActivityIds = Array.isArray(rawUnplaced)
+      ? rawUnplaced.filter((id: unknown): id is number => typeof id === 'number')
+      : [];
+
+    return res.json(diagnoseProjectInfeasibility(snap, { unplacedActivityIds }));
   })
 );
 
