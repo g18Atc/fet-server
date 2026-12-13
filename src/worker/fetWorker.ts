@@ -6,7 +6,7 @@ import * as path from 'path';
 import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
 import { recordSolveOutcome } from '../config/metrics';
-import { logInfo, logWarn } from '../config/logger';
+import { createChildLogger, logError } from '../config/logger';
 import { resolveWorkerConcurrency } from './workerConfig';
 
 export { resolveWorkerConcurrency };
@@ -284,6 +284,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
     FET_QUEUE_NAME,
     async (job: Job<FetJobData, FetJobResult>) => {
       const { jobId, projectId, rawXml, timeLimitSeconds = 45, randomSeed } = job.data;
+      const jobLog = createChildLogger({ jobId, projectId: projectId ?? null });
       const workDir = path.join(os.tmpdir(), 'fet_jobs', jobId);
       const inputFile = path.join(workDir, 'input.fet');
       const outputDir = path.join(workDir, 'out');
@@ -356,18 +357,22 @@ export function startFetWorker(options?: { concurrency?: number }) {
         );
 
         await persistSolvedAllocations(jobId, projectId, enriched.schedule).catch((allocErr) => {
-          logWarn('allocation_persist_failed', { jobId, error: String(allocErr?.message || allocErr) });
+          jobLog.warn(
+            { error: String(allocErr?.message || allocErr) },
+            'allocation_persist_failed'
+          );
         });
 
         const durationSec = (Date.now() - solveStartedAt) / 1000;
         recordSolveOutcome('DONE', durationSec, enriched.summary.softConflictWeight);
-        logInfo('fet_job_completed', {
-          jobId,
-          projectId: projectId ?? null,
-          durationSec,
-          scheduledCount: enriched.schedule.length,
-          softConflictWeight: enriched.summary.softConflictWeight,
-        });
+        jobLog.info(
+          {
+            durationSec,
+            scheduledCount: enriched.schedule.length,
+            softConflictWeight: enriched.summary.softConflictWeight,
+          },
+          'fet_job_completed'
+        );
 
         await publishJobEvent(
           jobId,
@@ -389,7 +394,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
               'Redis cache write'
             );
           } catch (cacheErr: any) {
-            console.warn(`Redis cache write skipped for job ${jobId}:`, cacheErr.message);
+            jobLog.warn({ error: cacheErr.message }, 'redis_cache_write_skipped');
           }
         }
 
@@ -400,7 +405,13 @@ export function startFetWorker(options?: { concurrency?: number }) {
             placedActivities: enriched.schedule.length,
             softConflictWeight: enriched.summary.softConflictWeight,
           }).catch((hookErr: unknown) => {
-            console.warn(`Webhook dispatch skipped for completed job ${jobId}:`, hookErr);
+            jobLog.warn(
+              {
+                event: 'job.completed',
+                error: hookErr instanceof Error ? hookErr.message : String(hookErr),
+              },
+              'webhook_dispatch_skipped'
+            );
           });
         }
 
@@ -412,7 +423,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
         const errorMessage = err?.message || 'Unknown solver error';
         const durationSec = (Date.now() - solveStartedAt) / 1000;
         recordSolveOutcome(status, durationSec);
-        logWarn('fet_job_ended_unsuccessful', { jobId, projectId: projectId ?? null, status, durationSec, error: errorMessage });
+        jobLog.warn({ status, durationSec, error: errorMessage }, 'fet_job_ended_unsuccessful');
         const state = tracker.getState();
 
         if (isTimeout) {
@@ -424,7 +435,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
               recovery = parseHighestStageSnapshot(xml, importedInput, state.highestStage);
             }
           } catch (parseErr: any) {
-            console.warn(`Failed to parse highest-stage snapshot for job ${jobId}:`, parseErr.message);
+            jobLog.warn({ error: parseErr.message }, 'highest_stage_snapshot_parse_failed');
           }
 
           const partialPayload = {
@@ -474,7 +485,13 @@ export function startFetWorker(options?: { concurrency?: number }) {
             status,
             error: errorMessage,
           }).catch((hookErr: unknown) => {
-            console.warn(`Webhook dispatch skipped for failed job ${jobId}:`, hookErr);
+            jobLog.warn(
+              {
+                event: 'job.failed',
+                error: hookErr instanceof Error ? hookErr.message : String(hookErr),
+              },
+              'webhook_dispatch_skipped'
+            );
           });
         }
         throw err;
@@ -496,11 +513,15 @@ export function startFetWorker(options?: { concurrency?: number }) {
   );
 
   worker.on('error', (err) => {
-    console.error('BullMQ worker error:', err);
+    logError('bullmq_worker_error', { error: err.message });
   });
 
   worker.on('failed', (job, err) => {
-    console.error(`FET job ${job?.id ?? 'unknown'} failed:`, err.message);
+    logError('fet_job_failed', {
+      jobId: job?.data?.jobId ?? job?.id ?? null,
+      projectId: job?.data?.projectId ?? null,
+      error: err.message,
+    });
   });
 
   return worker;

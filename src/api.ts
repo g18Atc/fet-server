@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { initDb, pool } from './config/db';
+import { logError, logInfo } from './config/logger';
 import { redis } from './config/redis';
 import { app } from './server';
 import { fetQueue } from './worker/fetWorker';
@@ -9,14 +10,14 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startApiServer() {
   await initDb();
   const httpServer = app.listen(PORT, () => {
-    console.log(`FET API server (HTTP-only) listening on port ${PORT}`);
+    logInfo('api_server_started', { port: PORT, role: process.env.PROCESS_ROLE || 'api' });
   });
 
   let closing = false;
   const handleSignal = async (signal: string) => {
     if (closing) return;
     closing = true;
-    console.log(`API process received ${signal}, shutting down...`);
+    logInfo('api_server_shutdown_started', { signal });
     httpServer.close(async () => {
       await Promise.allSettled([fetQueue.close(), redis.quit(), pool.end()]);
       process.exit(0);
@@ -29,7 +30,9 @@ async function startApiServer() {
 
 if (require.main === module) {
   startApiServer().catch((err) => {
-    console.error('API startup failed:', err);
+    logError('api_startup_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
     process.exit(1);
   });
 }

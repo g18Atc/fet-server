@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { initDb, pool } from './config/db';
+import { logError, logInfo, logWarn } from './config/logger';
 import { redis, withTimeout } from './config/redis';
 import {
   fetQueue,
@@ -13,20 +14,23 @@ async function startWorkerProcess() {
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ worker readiness');
     const reconciled = await reconcileOrphanedRunningJobs();
-    console.log(`Worker reconciled ${reconciled} orphaned RUNNING job(s).`);
+    logInfo('worker_reconciled_orphaned_jobs', { reconciledCount: reconciled });
   } catch (err: any) {
-    console.warn(`Worker skipped startup job reconciliation: ${err.message}`);
+    logWarn('worker_reconciliation_skipped', { error: err.message });
   }
 
   const concurrency = resolveWorkerConcurrency();
   const worker = startFetWorker({ concurrency });
-  console.log(`FET BullMQ Worker process running (concurrency=${concurrency})`);
+  logInfo('worker_process_started', {
+    concurrency,
+    role: process.env.PROCESS_ROLE || 'worker',
+  });
 
   let draining = false;
   const stopWorker = async (signal: string) => {
     if (draining) return;
     draining = true;
-    console.log(`Worker process received ${signal}, draining jobs...`);
+    logInfo('worker_shutdown_started', { signal });
     await Promise.allSettled([worker.close(), fetQueue.close(), redis.quit(), pool.end()]);
     process.exit(0);
   };
@@ -37,7 +41,9 @@ async function startWorkerProcess() {
 
 if (require.main === module) {
   startWorkerProcess().catch((err) => {
-    console.error('Worker process startup failed:', err);
+    logError('worker_startup_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
     process.exit(1);
   });
 }

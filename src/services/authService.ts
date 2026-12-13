@@ -3,6 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { pool } from '../config/db';
+import { logWarn } from '../config/logger';
 
 function generateUuid(): string {
   const bytes = randomBytes(16);
@@ -36,9 +37,9 @@ function getJwtSecret(): string {
 
   if (process.env.NODE_ENV === 'production' && !warnedMissingJwtSecret) {
     warnedMissingJwtSecret = true;
-    console.warn(
-      '[auth] JWT_SECRET is not set in production; using an ephemeral secret (tokens will invalidate on restart).'
-    );
+    logWarn('ephemeral_jwt_secret_generated', {
+      reason: 'JWT_SECRET is not set in production; tokens will invalidate on restart',
+    });
   }
   return EPHEMERAL_DEV_SECRET;
 }

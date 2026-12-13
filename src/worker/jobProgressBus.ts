@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import IORedis from 'ioredis';
+import { logWarn } from '../config/logger';
 import { buildRedisOptions, isRedisReady, redis, withTimeout } from '../config/redis';
 import type { SolverProgressEvent } from './solverProgress';
 
@@ -49,7 +50,7 @@ function getOrCreateSubscriber(): IORedis | null {
   });
 
   subscriberClient.on('error', (err) => {
-    console.warn('Redis progress subscriber error:', err.message);
+    logWarn('redis_progress_subscriber_error', { error: err.message });
   });
 
   subscriberClient.on('message', (channel: string, message: string) => {
@@ -89,7 +90,7 @@ export async function publishJobEvent(jobId: string, event: SolverProgressEvent)
       'Redis progress publish'
     );
   } catch (err: any) {
-    console.warn(`Redis progress publish skipped for job ${jobId}:`, err.message);
+    logWarn('redis_progress_publish_skipped', { jobId, error: err.message });
   }
 }
 
@@ -128,7 +129,7 @@ export function subscribeJobEvents(
 
   if (sub && prevCount === 0) {
     sub.subscribe(channel).catch((err: Error) => {
-      console.warn(`Redis subscribe failed for ${channel}:`, err.message);
+      logWarn('redis_progress_subscribe_failed', { jobId, channel, error: err.message });
     });
   }
 
