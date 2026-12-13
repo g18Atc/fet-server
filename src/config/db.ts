@@ -1,21 +1,62 @@
-import { Pool } from 'pg';
+import { Pool, PoolConfig } from 'pg';
+import { logError } from './logger';
 
-const dbUrl = process.env.DATABASE_URL || '';
-const needsSsl =
-  process.env.NODE_ENV === 'production' ||
-  dbUrl.includes('neon.tech') ||
-  dbUrl.includes('sslmode=');
+export function buildDatabasePoolConfig(
+  rawUrl?: string,
+  env: NodeJS.ProcessEnv = process.env
+): PoolConfig {
+  const dbUrl = (rawUrl ?? env.DATABASE_URL ?? '').trim();
+  const baseConfig: PoolConfig = {
+    max: 5, // Keep pool small for free-tier Postgres / Neon limits
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  };
 
-export const pool = new Pool({
-  connectionString: dbUrl || undefined,
-  ssl: needsSsl ? { rejectUnauthorized: false } : false,
-  max: 5, // Keep pool small for free-tier Postgres / Neon limits
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-});
+  if (!dbUrl) {
+    return {
+      ...baseConfig,
+      connectionString: undefined,
+      ssl: false,
+    };
+  }
+
+  const parsed = new URL(dbUrl);
+  const hostname = parsed.hostname.toLowerCase();
+  const isNeon = hostname.endsWith('.neon.tech');
+  const isProd = env.NODE_ENV === 'production';
+  const sslmode = (parsed.searchParams.get('sslmode') || env.PGSSLMODE || '').trim().toLowerCase();
+
+  if (isNeon && sslmode === 'disable') {
+    throw new Error('Refusing insecure sslmode=disable for Neon PostgreSQL host');
+  }
+
+  const useTls = sslmode !== 'disable' && (isNeon || isProd || sslmode.length > 0);
+  if (!useTls) {
+    return {
+      ...baseConfig,
+      connectionString: parsed.toString(),
+      ssl: false,
+    };
+  }
+
+  parsed.searchParams.set('sslmode', 'verify-full');
+  const caCert = env.DATABASE_CA_CERT ? env.DATABASE_CA_CERT.replace(/\\n/g, '\n') : undefined;
+
+  return {
+    ...baseConfig,
+    connectionString: parsed.toString(),
+    ssl: {
+      rejectUnauthorized: true,
+      servername: parsed.hostname,
+      ...(caCert ? { ca: caCert } : {}),
+    },
+  };
+}
+
+export const pool = new Pool(buildDatabasePoolConfig());
 
 pool.on('error', (err) => {
-  console.error('Unexpected Postgres pool error:', err);
+  logError('postgres_pool_error', { error: err.message });
 });
 
 export async function initDb() {
