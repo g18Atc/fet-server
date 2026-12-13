@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
+import { authorize, Roles } from '../middleware/auth';
 import {
   mapActivityRow,
   mapActivityTagRow,
@@ -126,6 +127,89 @@ const ActivityPatchSchema = z.object({
   active: z.boolean().optional(),
   comments: z.string().optional(),
 });
+
+const BulkActivitiesSchema = z.discriminatedUnion('operation', [
+  z.object({
+    operation: z.literal('create'),
+    items: z.array(ActivityCreateSchema).min(1).max(200),
+  }),
+  z.object({
+    operation: z.literal('update'),
+    items: z.array(ActivityPatchSchema.extend({ id: z.string().uuid() })).min(1).max(200),
+  }),
+  z.object({
+    operation: z.literal('delete'),
+    ids: z.array(z.string().uuid()).min(1).max(200),
+  }),
+]);
+
+type DbClient = import('pg').PoolClient;
+
+async function insertActivitySpec(
+  client: DbClient,
+  projectId: string,
+  startingFetId: number,
+  body: z.infer<typeof ActivityCreateSchema>
+) {
+  let nextFetId = startingFetId;
+  const durations = body.splitDurations ?? [body.duration];
+  const totalDuration = durations.reduce((sum, d) => sum + d, 0);
+  const groupId = durations.length > 1 ? nextFetId : 0;
+  const created: Record<string, unknown>[] = [];
+  const createdFetIds: number[] = [];
+
+  for (const duration of durations) {
+    const fetId = nextFetId++;
+    createdFetIds.push(fetId);
+    const { rows } = await client.query(
+      `INSERT INTO activities (
+         id, project_id, fet_activity_id, activity_group_id, subject_name,
+         teachers, students, activity_tags, duration, total_duration,
+         number_of_students, active, comments
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING *`,
+      [
+        randomUUID(),
+        projectId,
+        fetId,
+        groupId,
+        body.subject,
+        JSON.stringify(body.teachers),
+        JSON.stringify(body.students),
+        JSON.stringify(body.activityTags),
+        duration,
+        totalDuration,
+        body.numberOfStudents ?? null,
+        body.active,
+        body.comments,
+      ]
+    );
+    created.push(rows[0]);
+  }
+
+  if (durations.length > 1 && body.minDaysBetween) {
+    await client.query(
+      `INSERT INTO constraints (
+         id, project_id, category, constraint_type, weight_percentage, active, payload, comments
+       )
+       VALUES ($1, $2, 'TIME', 'ConstraintMinDaysBetweenActivities', $3, true, $4, 'Auto-created from split activity')`,
+      [
+        randomUUID(),
+        projectId,
+        body.minDaysWeight,
+        JSON.stringify({
+          Consecutive_If_Same_Day: false,
+          Number_of_Activities: createdFetIds.length,
+          Activity_Id: createdFetIds,
+          MinDays: body.minDaysBetween,
+        }),
+      ]
+    );
+  }
+
+  return { nextFetId, groupId, created };
+}
 
 // --- ORDERED LISTS (DAYS & HOURS) ---
 
@@ -980,96 +1064,14 @@ entitiesRouter.post(
         [project.id]
       );
 
-      let nextFetId = (maxResult.rows[0].max_id as number) + 1;
-
-      const durations = body.splitDurations ?? [body.duration];
-      const totalDuration = durations.reduce(
-        (sum, duration) => sum + duration,
-        0
+      const { groupId, created } = await insertActivitySpec(
+        client,
+        project.id,
+        (maxResult.rows[0].max_id as number) + 1,
+        body
       );
-      const groupId = durations.length > 1 ? nextFetId : 0;
 
-      const created = [];
-      const createdFetIds: number[] = [];
-
-      for (const duration of durations) {
-        const fetId = nextFetId++;
-        createdFetIds.push(fetId);
-
-        const { rows } = await client.query(
-          `INSERT INTO activities (
-             id,
-             project_id,
-             fet_activity_id,
-             activity_group_id,
-             subject_name,
-             teachers,
-             students,
-             activity_tags,
-             duration,
-             total_duration,
-             number_of_students,
-             active,
-             comments
-           )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-           RETURNING *`,
-          [
-            randomUUID(),
-            project.id,
-            fetId,
-            groupId,
-            body.subject,
-            JSON.stringify(body.teachers),
-            JSON.stringify(body.students),
-            JSON.stringify(body.activityTags),
-            duration,
-            totalDuration,
-            body.numberOfStudents ?? null,
-            body.active,
-            body.comments,
-          ]
-        );
-
-        created.push(rows[0]);
-      }
-
-      if (durations.length > 1 && body.minDaysBetween) {
-        await client.query(
-          `INSERT INTO constraints (
-             id,
-             project_id,
-             category,
-             constraint_type,
-             weight_percentage,
-             active,
-             payload,
-             comments
-           )
-           VALUES (
-             $1, $2, 'TIME',
-             'ConstraintMinDaysBetweenActivities',
-             $3, true, $4,
-             'Auto-created from split activity'
-           )`,
-          [
-            randomUUID(),
-            project.id,
-            body.minDaysWeight,
-            JSON.stringify({
-              Consecutive_If_Same_Day: false,
-              Number_of_Activities: createdFetIds.length,
-              Activity_Id: createdFetIds,
-              MinDays: body.minDaysBetween,
-            }),
-          ]
-        );
-      }
-
-      return {
-        groupId,
-        created,
-      };
+      return { groupId, created };
     });
 
     return res.status(201).json({
@@ -1077,6 +1079,145 @@ entitiesRouter.post(
       count: result.created.length,
       activityGroupId: result.groupId,
       activities: result.created.map((row) => mapActivityRow(row, true)),
+    });
+  })
+);
+
+async function runBulkCreateActivities(
+  client: DbClient,
+  projectId: string,
+  items: Array<z.infer<typeof ActivityCreateSchema>>
+) {
+  const maxRes = await client.query(
+    `SELECT COALESCE(MAX(fet_activity_id), 0)::int AS max_id FROM activities WHERE project_id = $1`,
+    [projectId]
+  );
+  let nextFetId = (maxRes.rows[0].max_id as number) + 1;
+  const rowsOut: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const inserted = await insertActivitySpec(client, projectId, nextFetId, item);
+    nextFetId = inserted.nextFetId;
+    rowsOut.push(...inserted.created);
+  }
+  return rowsOut;
+}
+
+async function recalculateGroupTotalDurations(
+  client: DbClient,
+  projectId: string,
+  touchedGroups: Set<number>
+) {
+  for (const groupId of touchedGroups) {
+    await client.query(
+      `UPDATE activities
+       SET total_duration = sub.sum_dur
+       FROM (
+         SELECT COALESCE(SUM(duration), 0)::int AS sum_dur
+         FROM activities
+         WHERE project_id = $1 AND activity_group_id = $2
+       ) sub
+       WHERE project_id = $1 AND activity_group_id = $2`,
+      [projectId, groupId]
+    );
+  }
+}
+
+async function runBulkUpdateActivities(
+  client: DbClient,
+  projectId: string,
+  items: Array<z.infer<typeof ActivityPatchSchema> & { id: string }>
+) {
+  const rowsOut: Record<string, unknown>[] = [];
+  const touchedGroups = new Set<number>();
+  for (const item of items) {
+    const { rows } = await client.query(
+      `UPDATE activities
+       SET subject_name = COALESCE($1, subject_name),
+           teachers = COALESCE($2, teachers),
+           students = COALESCE($3, students),
+           activity_tags = COALESCE($4, activity_tags),
+           duration = COALESCE($5, duration),
+           active = COALESCE($6, active),
+           comments = COALESCE($7, comments)
+       WHERE id = $8 AND project_id = $9
+       RETURNING *`,
+      [
+        item.subject ?? null,
+        item.teachers ? JSON.stringify(item.teachers) : null,
+        item.students ? JSON.stringify(item.students) : null,
+        item.activityTags ? JSON.stringify(item.activityTags) : null,
+        item.duration ?? null,
+        item.active ?? null,
+        item.comments ?? null,
+        item.id,
+        projectId,
+      ]
+    );
+    const updatedRow = rows[0];
+    if (!updatedRow) continue;
+    rowsOut.push(updatedRow);
+    if (item.duration === undefined) continue;
+    if (Number(updatedRow.activity_group_id) > 0) {
+      touchedGroups.add(Number(updatedRow.activity_group_id));
+    } else {
+      await client.query(
+        `UPDATE activities SET total_duration = duration WHERE id = $1 AND project_id = $2`,
+        [item.id, projectId]
+      );
+      updatedRow.total_duration = updatedRow.duration;
+    }
+  }
+  await recalculateGroupTotalDurations(client, projectId, touchedGroups);
+  return rowsOut;
+}
+
+// Transactional bulk create/update/delete for activities
+entitiesRouter.post(
+  '/api/projects/:projectId/activities/bulk',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const body = parseBody(BulkActivitiesSchema, req.body ?? {}, res);
+    if (!body) return;
+
+    if (body.operation === 'create') {
+      const created = await withTransaction((client) =>
+        runBulkCreateActivities(client, project.id, body.items)
+      );
+      return res.status(201).json({
+        projectId: project.id,
+        operation: 'create',
+        count: created.length,
+        activities: created.map((row) => mapActivityRow(row, true)),
+      });
+    }
+
+    if (body.operation === 'update') {
+      const updated = await withTransaction((client) =>
+        runBulkUpdateActivities(client, project.id, body.items)
+      );
+      return res.json({
+        projectId: project.id,
+        operation: 'update',
+        count: updated.length,
+        activities: updated.map((row) => mapActivityRow(row, true)),
+      });
+    }
+
+    const deletedIds = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `DELETE FROM activities WHERE project_id = $1 AND id = ANY($2::uuid[]) RETURNING id`,
+        [project.id, body.ids]
+      );
+      return rows.map((r) => r.id);
+    });
+
+    return res.json({
+      projectId: project.id,
+      operation: 'delete',
+      deletedCount: deletedIds.length,
+      deletedIds,
     });
   })
 );

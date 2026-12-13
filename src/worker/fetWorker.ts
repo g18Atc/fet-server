@@ -5,6 +5,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
+import { recordSolveOutcome } from '../config/metrics';
+import { logInfo, logWarn } from '../config/logger';
+import { resolveWorkerConcurrency } from './workerConfig';
+
+export { resolveWorkerConcurrency };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
@@ -273,7 +278,8 @@ async function findOutputFiles(outputDir: string): Promise<{
   return { activitiesXmlPath, softConflictsPath };
 }
 
-export function startFetWorker() {
+export function startFetWorker(options?: { concurrency?: number }) {
+  const concurrency = options?.concurrency ?? resolveWorkerConcurrency();
   const worker = new Worker<FetJobData, FetJobResult>(
     FET_QUEUE_NAME,
     async (job: Job<FetJobData, FetJobResult>) => {
@@ -291,6 +297,7 @@ export function startFetWorker() {
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
       const tracker = createSolverProgressTracker({ jobId, totalActivities });
+      const solveStartedAt = Date.now();
 
       markFetJobActive(jobId);
       try {
@@ -349,7 +356,17 @@ export function startFetWorker() {
         );
 
         await persistSolvedAllocations(jobId, projectId, enriched.schedule).catch((allocErr) => {
-          console.warn(`Failed to persist normalized allocations for job ${jobId}:`, allocErr);
+          logWarn('allocation_persist_failed', { jobId, error: String(allocErr?.message || allocErr) });
+        });
+
+        const durationSec = (Date.now() - solveStartedAt) / 1000;
+        recordSolveOutcome('DONE', durationSec, enriched.summary.softConflictWeight);
+        logInfo('fet_job_completed', {
+          jobId,
+          projectId: projectId ?? null,
+          durationSec,
+          scheduledCount: enriched.schedule.length,
+          softConflictWeight: enriched.summary.softConflictWeight,
         });
 
         await publishJobEvent(
@@ -393,6 +410,9 @@ export function startFetWorker() {
         const isTimeout = !isCancelled && isTimeoutFailure(err);
         const status = isCancelled ? 'CANCELLED' : isTimeout ? 'TIMEOUT' : 'FAILED';
         const errorMessage = err?.message || 'Unknown solver error';
+        const durationSec = (Date.now() - solveStartedAt) / 1000;
+        recordSolveOutcome(status, durationSec);
+        logWarn('fet_job_ended_unsuccessful', { jobId, projectId: projectId ?? null, status, durationSec, error: errorMessage });
         const state = tracker.getState();
 
         if (isTimeout) {
@@ -469,7 +489,7 @@ export function startFetWorker() {
     },
     {
       connection: redis,
-      concurrency: 1, // Strict cap for Render Free 512MB RAM
+      concurrency,
       lockDuration: 660_000,
       lockRenewTime: 30_000,
     }

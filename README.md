@@ -26,6 +26,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
 - **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)
 - **Feature Specs (FET-204, FET-301..305):** `docs/fet-*-srs.md` & `docs/fet-*-sdd.md`
+- **FET-204 Ops, Process Split & CI:** [docs/fet-204-srs.md](docs/fet-204-srs.md) & [docs/fet-204-sdd.md](docs/fet-204-sdd.md)
 - **Future Improvements Roadmap:** [future.md](future.md)
 - **Auth & RBAC Test Credentials:** [docs/AUTH_TEST_CREDENTIALS.md](docs/AUTH_TEST_CREDENTIALS.md)
 - **Database DDL:** [db/schema.sql](db/schema.sql)
@@ -80,7 +81,9 @@ npm install
 npm run seed:db     # Initialize all 13 Neon DB tables & ingest 8 official + master FET datasets
 npm run build       # Ensure FET solver assets + compile TypeScript
 npm test            # Compile TypeScript and run acceptance tests
-npm start           # Run Express API + BullMQ worker
+npm start           # Run Express API + BullMQ worker (combined process)
+npm run start:api   # Run HTTP API server only (PORT)
+npm run start:worker # Run BullMQ worker only (WORKER_CONCURRENCY)
 ```
 
 The FET installer uses Node.js on Windows and Linux. The official solver bundle is Linux-only, so Windows can build the API, but the FET worker must run on Linux.
@@ -104,7 +107,7 @@ The FET installer uses Node.js on Windows and Linux. The official solver bundle 
 
 ## Endpoint Groups Summary
 
-- **Health & Catalog:** `GET /`, `GET /health`, `GET /health/ready`, `GET /api/fet/catalog`
+- **Health & Catalog:** `GET /`, `GET /health`, `GET /health/ready`, `GET /metrics`, `GET /api/fet/catalog`
 - **Auth & RBAC (Cookie `fet.session`):** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout`
 - **Projects & Files:** `GET/POST /api/projects` (optional `?limit=&offset=&search=`), `POST /api/projects/import-fet`, `GET/PATCH/DELETE /api/projects/:projectId`, `/export/fet`, `/export/json`, `/export/csv/:entity`, `/import/csv/:entity`, `/statistics`, `/generate`, `/jobs`, `/timetable/latest`
 - **FET Data CRUD:** `/api/projects/:projectId/{days,hours,buildings,rooms,subjects,activity-tags,teachers,students,activities}` (all `GET` collections support optional `?limit=&offset=&search=`)
