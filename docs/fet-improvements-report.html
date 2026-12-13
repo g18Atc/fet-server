@@ -1,0 +1,1894 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>From Desktop FET 7.14.0 to fet-server Cloud Platform — Engineering Improvements Report</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page {
+      size: A4;
+      margin: 13mm 14mm;
+    }
+
+    :root {
+      --primary: #1E40AF;
+      --primary-dark: #1E3A8A;
+      --secondary: #3B82F6;
+      --accent: #D97706;
+      --accent-soft: #FEF3C7;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --ink: #0F172A;
+      --muted: #475569;
+      --border: #DBEAFE;
+      --border-strong: #93C5FD;
+      --muted-surface: #E9EEF6;
+      --success: #15803D;
+      --success-bg: #DCFCE7;
+      --danger: #DC2626;
+      --danger-bg: #FEE2E2;
+      --code-bg: #0F172A;
+      --code-ink: #E2E8F0;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0B1120;
+      --card: #111827;
+      --ink: #F1F5F9;
+      --primary-dark: #93C5FD;
+      --muted: #94A3B8;
+      --border: #1E293B;
+      --border-strong: #3B82F6;
+      --muted-surface: #1E293B;
+      --accent-soft: #451A03;
+      --success-bg: #052E16;
+      --danger-bg: #450A0A;
+      --shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Fira Sans', 'Segoe UI', Roboto, Arial, sans-serif;
+      font-size: 10pt;
+      line-height: 1.55;
+      color: var(--ink);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, pre, .mono {
+      font-family: 'Fira Code', Consolas, monospace;
+    }
+
+    code {
+      font-size: 8.6pt;
+      background: var(--muted-surface);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--primary-dark);
+    }
+
+    /* Interactive Top Navigation Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 24px;
+    }
+
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 10pt;
+      color: var(--primary-dark);
+      text-decoration: none;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 8.8pt;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-links a:hover, .nav-links a:focus-visible {
+      background: var(--muted-surface);
+      color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 8.6pt;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover { background: var(--muted-surface); }
+    .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover { background: #1E3A8A; }
+
+    /* Main Page Shell */
+    .report-shell {
+      max-width: 1060px;
+      margin: 22px auto 48px auto;
+      padding: 0 20px;
+    }
+
+    .cover-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-top: 6px solid var(--primary);
+      border-radius: 12px;
+      padding: 24px 26px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 8.2pt;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 8px 0;
+      font-size: 21pt;
+      line-height: 1.18;
+      color: var(--primary-dark);
+      font-weight: 800;
+    }
+
+    .lead {
+      font-size: 10.6pt;
+      color: var(--muted);
+      margin: 0 0 16px 0;
+      max-width: 78ch;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin: 14px 0 18px 0;
+    }
+
+    .kpi-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .kpi-card.amber { border-left-color: var(--accent); }
+    .kpi-card.green { border-left-color: var(--success); }
+
+    .kpi-value {
+      font-family: 'Fira Code', monospace;
+      font-size: 16pt;
+      font-weight: 700;
+      color: var(--primary-dark);
+      line-height: 1.15;
+    }
+
+    .kpi-label {
+      font-size: 8.4pt;
+      font-weight: 700;
+      color: var(--ink);
+      margin-top: 2px;
+    }
+
+    .kpi-sub {
+      font-size: 7.8pt;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    section.chapter {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .chapter-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 8px;
+      margin-bottom: 14px;
+      break-after: avoid;
+    }
+
+    .chapter-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--muted-surface);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 14pt;
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+
+    h3 {
+      margin: 14px 0 6px 0;
+      font-size: 11pt;
+      color: var(--ink);
+      font-weight: 700;
+      break-after: avoid;
+    }
+
+    p { margin: 0 0 10px 0; }
+
+    /* Interactive NanoBanana Visual + Hotspot Pin System */
+    .visual-stage {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+      padding: 12px;
+      margin: 12px 0 16px 0;
+      break-inside: avoid;
+    }
+
+    .visual-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .visual-title {
+      font-size: 9.4pt;
+      font-weight: 700;
+      color: var(--primary-dark);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hotspot-wrapper {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #F8FAFC;
+    }
+
+    .hotspot-wrapper img {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: zoom-in;
+    }
+
+    .pin {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-family: 'Fira Code', monospace;
+      font-size: 8.5pt;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    .pin:hover, .pin.active {
+      background: var(--accent);
+      transform: translate(-50%, -50%) scale(1.16);
+      z-index: 5;
+    }
+
+    .pin:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .hotspot-callout {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--accent);
+      font-size: 9pt;
+    }
+
+    .hotspot-callout strong {
+      color: var(--primary-dark);
+    }
+
+    .hotspot-legend {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .hotspot-chip {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 8.2pt;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      color: var(--ink);
+      font-family: inherit;
+    }
+
+    .hotspot-chip.active {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 45%, var(--card));
+    }
+
+    .chip-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #FFFFFF;
+      font-family: 'Fira Code', monospace;
+      font-size: 7.8pt;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .hotspot-chip.active .chip-num { background: var(--accent); }
+
+    /* Archify Diagram Showcase */
+    .diagram-frame {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+      padding: 12px;
+      margin: 12px 0;
+      break-inside: avoid;
+    }
+
+    .diagram-img {
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      display: block;
+      cursor: zoom-in;
+    }
+
+    .archify-iframe {
+      width: 100%;
+      height: 620px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      margin-top: 10px;
+      background: #FFFFFF;
+    }
+
+    /* Interactive Chart.js-style SVG Graph Cards */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 12px 0;
+    }
+
+    .chart-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--card);
+      padding: 14px 16px;
+      break-inside: avoid;
+    }
+
+    .chart-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .chart-title {
+      font-size: 10.2pt;
+      font-weight: 700;
+      color: var(--primary-dark);
+      margin: 0;
+    }
+
+    .chart-subtitle {
+      font-size: 8.3pt;
+      color: var(--muted);
+      margin: 2px 0 0 0;
+    }
+
+    .chart-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .series-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--ink);
+      font-size: 8pt;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .series-toggle[aria-pressed="false"] {
+      opacity: 0.45;
+      border-style: dashed;
+    }
+
+    .series-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    .chart-mount {
+      position: relative;
+      width: 100%;
+    }
+
+    .chart-mount svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .chart-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: #0F172A;
+      color: #F8FAFC;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 8.2pt;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+      opacity: 0;
+      transition: opacity 0.1s ease;
+      z-index: 20;
+      white-space: nowrap;
+    }
+
+    .raw-data-table {
+      margin-top: 10px;
+      display: none;
+    }
+    .raw-data-table.open { display: block; }
+
+    /* Filter Pills & Tables */
+    .filter-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 10px 0 12px 0;
+    }
+
+    .filter-pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 8.4pt;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .filter-pill.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 12px 0;
+      font-size: 8.7pt;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 7px 9px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--muted-surface);
+      color: var(--primary-dark);
+      font-weight: 700;
+    }
+
+    tr { break-inside: avoid; }
+    tr.hidden-row { display: none; }
+
+    .tag {
+      display: inline-block;
+      font-family: 'Fira Code', monospace;
+      font-size: 7.4pt;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .tag-blue { background: #DBEAFE; color: #1E40AF; }
+    .tag-amber { background: #FEF3C7; color: #92400E; }
+    .tag-green { background: #DCFCE7; color: #166534; }
+    .tag-red { background: #FEE2E2; color: #991B1B; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin: 10px 0;
+    }
+
+    .feature-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 13px;
+      background: var(--bg);
+      break-inside: avoid;
+    }
+
+    .feature-box h4 {
+      margin: 0 0 5px 0;
+      font-size: 9.6pt;
+      color: var(--primary-dark);
+    }
+
+    .feature-box p {
+      margin: 0;
+      font-size: 8.8pt;
+      color: var(--ink);
+    }
+
+    /* Lightbox Modal */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.86);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      z-index: 80;
+    }
+
+    .lightbox.open { display: flex; }
+
+    .lightbox-dialog {
+      max-width: 1160px;
+      width: 100%;
+      background: var(--card);
+      border-radius: 10px;
+      padding: 14px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+
+    .lightbox-dialog img {
+      width: 100%;
+      height: auto;
+      max-height: 78vh;
+      object-fit: contain;
+      border-radius: 6px;
+    }
+
+    .page-break {
+      page-break-before: always;
+      break-before: page;
+    }
+
+    .no-print { display: initial; }
+    .print-only { display: none; }
+
+    @media (max-width: 780px) {
+      .kpi-grid, .two-col { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+
+    @media print {
+      body, html[data-theme="dark"] body {
+        background: #FFFFFF !important;
+        color: #0F172A !important;
+        --bg: #F8FAFC;
+        --card: #FFFFFF;
+        --ink: #0F172A;
+        --primary-dark: #1E3A8A;
+        --muted: #475569;
+        --border: #CBD5E1;
+        --muted-surface: #F1F5F9;
+        --shadow: none;
+      }
+
+      h1 code {
+        background: transparent;
+        padding: 0;
+        color: var(--primary);
+        font-size: inherit;
+      }
+
+      .topbar, .no-print, .chart-tooltip, .lightbox, .hotspot-callout {
+        display: none !important;
+      }
+
+      .print-only { display: block !important; }
+
+      .kpi-grid {
+        grid-template-columns: repeat(3, 1fr) !important;
+        gap: 8px !important;
+        margin: 10px 0 12px 0 !important;
+      }
+
+      .kpi-card {
+        padding: 7px 9px !important;
+      }
+
+      .kpi-value {
+        font-size: 12.2pt !important;
+      }
+
+      .two-col {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 10px !important;
+      }
+
+      .report-shell {
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      .cover-card, section.chapter {
+        box-shadow: none !important;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+      }
+
+      h1 { font-size: 17.5pt; }
+      h2 { font-size: 12.6pt; }
+      .lead { font-size: 9.8pt; margin-bottom: 10px; }
+
+      tr.hidden-row { display: table-row !important; }
+
+      .hotspot-wrapper {
+        max-width: 520px;
+        margin: 0 auto;
+      }
+
+      .visual-stage[data-figure="hero"] {
+        padding: 9px 10px;
+        margin: 8px 0 0 0;
+      }
+
+      .visual-stage[data-figure="hero"] .hotspot-wrapper {
+        max-width: 440px;
+      }
+
+      .visual-stage[data-figure="hero"] .hotspot-chip {
+        padding: 4px 6px;
+        font-size: 7.4pt;
+        line-height: 1.32;
+      }
+
+      .hotspot-legend {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 6px;
+      }
+
+      .pin {
+        width: 22px;
+        height: 22px;
+        font-size: 7.5pt;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar no-print" role="banner">
+    <div class="topbar-inner">
+      <a class="brand-pill" href="#top">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M3 10h18M9 4v16M15 10v10" />
+        </svg>
+        <span>fet-server Architecture &amp; Improvements Report</span>
+      </a>
+      <nav class="nav-links" aria-label="Report sections">
+        <a href="#comparison">FET vs. Platform</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#solver">Solver &amp; Diagnostics</a>
+        <a href="#operations">Operations &amp; Ecosystem</a>
+        <a href="#benchmarks">Data &amp; Quality</a>
+      </nav>
+      <div class="toolbar-actions">
+        <button class="btn" id="theme-toggle" type="button" aria-label="Toggle color theme">Dark Mode</button>
+        <button class="btn btn-primary" id="print-btn" type="button" onclick="window.print()">Print / Save PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="report-shell">
+    <!-- COVER & HERO -->
+    <div class="cover-card">
+      <div class="eyebrow">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+        </svg>
+        Engineering Transformation Report · FET 7.14.0 Engine to Cloud Platform
+      </div>
+      <h1>From Desktop FET to Multi-Tenant <code>fet-server</code></h1>
+      <p class="lead">
+        Desktop FET 7.14.0 solves school and university timetables fast in C++, yet every workflow around it stays trapped on a local workstation. Files sit in flat XML. Errors only surface after a timeout. Edits lock up the whole file. We kept the battle-tested <code>fet-cl</code> solver core intact and rebuilt the surrounding operational layer into a 20-table relational PostgreSQL service, distributed Redis job queue, diagnostic analyzer, and institutional integration hub.
+      </p>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-value">75 Paths / 100 Ops</div>
+          <div class="kpi-label">OpenAPI 3.0.3 Surface</div>
+          <div class="kpi-sub">Up from 0 HTTP endpoints in desktop FET (46 paths in v2.0.0)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value">20 Tables + 8 GIN</div>
+          <div class="kpi-label">Neon PostgreSQL Schema</div>
+          <div class="kpi-sub">Indexed relational + JSONB persistence with node-pg-migrate</div>
+        </div>
+        <div class="kpi-card amber">
+          <div class="kpi-value">8 Datasets · 1,352</div>
+          <div class="kpi-label">Seeded University Activities</div>
+          <div class="kpi-sub">Across 125 rooms &amp; 965 constraints from official FET benchmarks</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-value">1..10 Variants</div>
+          <div class="kpi-label">Multi-Seed Portfolio TQI</div>
+          <div class="kpi-sub">Composite 0-100 ranking + room-fit local-search polisher</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-value">4 PRs · Rating A</div>
+          <div class="kpi-label">SonarCloud Quality Gate</div>
+          <div class="kpi-sub">PRs #72, #73, #74, #75 verified: 0 new issues, 0 hotspots</div>
+        </div>
+        <div class="kpi-card green">
+          <div class="kpi-value">13 Test Suites</div>
+          <div class="kpi-label">Automated Test Coverage</div>
+          <div class="kpi-sub">Unit, route, SSRF, HMAC, diagnostics &amp; export assertions</div>
+        </div>
+      </div>
+
+      <!-- INTERACTIVE NANOBANANA FIGURE 1 -->
+      <div class="visual-stage" data-figure="hero">
+        <div class="visual-header">
+          <span class="visual-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" />
+            </svg>
+            Figure 1 — Architectural Evolution: Isolated Desktop Box to Cloud Platform (Click pins 1–5)
+          </span>
+          <span class="no-print" style="font-size: 8pt; color: var(--muted);">Click image to zoom · Click numbered pins to inspect layers</span>
+        </div>
+        <div class="hotspot-wrapper">
+          <img src="assets/fet-hero-evolution.jpg" alt="Isometric diagram contrasting an isolated desktop FET computer on the left bridged to distributed relational databases, queue pipeline, worker solver mesh, and live schedules on the right" onclick="openLightbox(this.src, this.alt)" />
+          <button class="pin active" type="button" style="left: 22%; top: 48%;" data-fig="hero" data-idx="0" aria-label="Pin 1: Legacy Desktop FET">1</button>
+          <button class="pin" type="button" style="left: 43%; top: 72%;" data-fig="hero" data-idx="1" aria-label="Pin 2: Bidirectional XML and CSV Bridge">2</button>
+          <button class="pin" type="button" style="left: 58%; top: 31%;" data-fig="hero" data-idx="2" aria-label="Pin 3: 20-Table Neon PostgreSQL">3</button>
+          <button class="pin" type="button" style="left: 72%; top: 53%;" data-fig="hero" data-idx="3" aria-label="Pin 4: BullMQ Queue and Split Workers">4</button>
+          <button class="pin" type="button" style="left: 87%; top: 37%;" data-fig="hero" data-idx="4" aria-label="Pin 5: Multi-View Output and Exports">5</button>
+        </div>
+        <div class="hotspot-callout no-print" id="callout-hero" aria-live="polite"></div>
+        <div class="hotspot-legend" id="legend-hero"></div>
+      </div>
+    </div>
+
+    <div class="page-break"></div>
+
+    <!-- CHAPTER 1: ORIGINAL FET VS FET-SERVER COMPARISON -->
+    <section id="comparison" class="chapter">
+      <div class="chapter-head">
+        <span class="chapter-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 20V10M12 20V4M6 20v-6" />
+          </svg>
+        </span>
+        <h2>1. Original FET 7.14.0 vs. <code>fet-server</code> Capability Matrix</h2>
+      </div>
+      <p>
+        Desktop FET excels at pure constraint satisfaction. Once you try to run an entire university registration cycle around it, the gaps show up immediately. Multiple coordinators cannot edit one schedule together without overwriting a shared <code>.fet</code> file. If a dataset refuses to solve, the desktop engine stalls on an unplaced activity ID and leaves humans guessing which constraint broke feasibility. Below is how our platform closes those gaps side-by-side.
+      </p>
+
+      <!-- GRAPH 1: CAPABILITY RADAR -->
+      <div class="chart-card">
+        <div class="chart-top">
+          <div>
+            <h3 class="chart-title">Graph 1 — Platform Capability Profile Across 8 Engineering Dimensions (0–10 Scale)</h3>
+            <p class="chart-subtitle">Comparing baseline <code>fet-cl</code> 7.14.0 CLI capabilities against the complete <code>fet-server</code> platform after PRs #72–#75.</p>
+          </div>
+          <div class="chart-controls no-print" id="controls-radar"></div>
+        </div>
+        <div class="chart-mount" id="chart-radar"></div>
+        <div class="no-print" style="margin-top: 6px;">
+          <button class="btn" type="button" onclick="toggleDataTable('table-radar', this)">View Numeric Rubric</button>
+        </div>
+        <div class="raw-data-table" id="table-radar"></div>
+      </div>
+
+      <div class="filter-bar no-print" role="group" aria-label="Filter feature comparison">
+        <button class="filter-pill active" type="button" data-filter="all">All Improvements (16)</button>
+        <button class="filter-pill" type="button" data-filter="solver">Solver &amp; Diagnostics</button>
+        <button class="filter-pill" type="button" data-filter="data">Data &amp; Constraints</button>
+        <button class="filter-pill" type="button" data-filter="security">Security &amp; Ops</button>
+        <button class="filter-pill" type="button" data-filter="ecosystem">Ecosystem &amp; Exports</button>
+      </div>
+
+      <table id="comparison-table">
+        <thead>
+          <tr>
+            <th style="width: 15%;">Category</th>
+            <th style="width: 23%;">Capability</th>
+            <th style="width: 28%;">Original FET 7.14.0 Engine</th>
+            <th style="width: 34%;"><code>fet-server</code> Platform Upgrade</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-cat="data">
+            <td><span class="tag tag-blue">Data</span></td>
+            <td>Persistence &amp; Concurrency</td>
+            <td>Single monolithic local <code>.fet</code> XML file; no concurrent edits or history.</td>
+            <td>20-table Neon PostgreSQL schema, 8 JSONB GIN indexes, atomic <code>project_revisions</code> snapshots &amp; rollback.</td>
+          </tr>
+          <tr data-cat="data">
+            <td><span class="tag tag-blue">Data</span></td>
+            <td>Referential Integrity</td>
+            <td>String entity references silently fail if a teacher or room name changes.</td>
+            <td>Atomic cascading rename propagation across activities, rooms, teachers &amp; JSONB constraint payloads.</td>
+          </tr>
+          <tr data-cat="data">
+            <td><span class="tag tag-blue">Data</span></td>
+            <td>Student Hierarchy</td>
+            <td>Requires manual XML/UI entry or tedious flat lists for year divisions.</td>
+            <td>3-level <code>YEAR -&gt; GROUP -&gt; SUBGROUP</code> tree + <code>divide-year</code> Cartesian category wizard.</td>
+          </tr>
+          <tr data-cat="data">
+            <td><span class="tag tag-blue">Data</span></td>
+            <td>Constraints &amp; Policies</td>
+            <td>Raw XML tags (<code>&lt;Teacher&gt;</code> vs. <code>&lt;Teacher_Name&gt;</code> mismatch breaks solves).</td>
+            <td>Strict Zod-validated catalog + 5 high-level policy presets (<code>/constraints/presets</code>) + transactional <code>/bulk</code>.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Pre-Solve Feasibility</td>
+            <td>Subgroup load roll-ups &amp; room-pool clashes fail obscurely mid-solve.</td>
+            <td>Sub-25ms hierarchical roll-ups in <code>/statistics</code> &amp; structured hard blockers in <code>/diagnostics</code>.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Infeasibility Explainer</td>
+            <td>Loops until timeout printing only the last unplaced activity ID.</td>
+            <td><code>POST /diagnose</code> ranks conflict clusters and prioritized relaxation candidates from snapshot &amp; partial stage.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Multi-Seed Search &amp; Fit</td>
+            <td>Stops on the first feasible random timetable; may waste large lecture halls.</td>
+            <td>Parallel portfolio <code>variants: 1..10</code>, TQI (0-100) comparison (<code>/jobs/compare</code>), and <code>polishScheduleRoomFit</code>.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Live Progress &amp; Timeout</td>
+            <td>Zero output on CLI timeout; partial work disappears cleanly unless inspected manually.</td>
+            <td>Redis Pub/Sub SSE streaming (<code>GET /stream</code>) + automatic <code>highest_stage</code> partial schedule recovery.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Virtual Room Fidelity</td>
+            <td><code>&lt;Real_Room&gt;</code> entries in virtual assignments require manual inspection.</td>
+            <td>Parses <code>&lt;Real_Room&gt;</code> arrays into <code>real_rooms JSONB</code> so room occupancy &amp; clash checks never double-book.</td>
+          </tr>
+          <tr data-cat="solver">
+            <td><span class="tag tag-amber">Solver</span></td>
+            <td>Auto-Room Fallback</td>
+            <td>New projects without space constraints leave every scheduled room <code>null</code>.</td>
+            <td><code>autoAssignAnyRoomIfUnconstrained</code> automatically populates candidate real rooms during XML build.</td>
+          </tr>
+          <tr data-cat="ecosystem">
+            <td><span class="tag tag-green">Ecosystem</span></td>
+            <td>Post-Solve Tweaks</td>
+            <td>Lock/unlock clicks and full re-generation required to nudge one session.</td>
+            <td>Sub-10ms 6-check <code>/validate-move</code> &amp; <code>/move</code> with swap suggestions + targeted <code>/resolve-subset</code>.</td>
+          </tr>
+          <tr data-cat="ecosystem">
+            <td><span class="tag tag-green">Ecosystem</span></td>
+            <td>Daily Cover Assistant</td>
+            <td>Manual spreadsheet checks when a lecturer falls ill or a lab closes.</td>
+            <td><code>POST /substitutions</code> ranks free qualified teachers (workload equity) &amp; fitting real rooms.</td>
+          </tr>
+          <tr data-cat="ecosystem">
+            <td><span class="tag tag-green">Ecosystem</span></td>
+            <td>Exports &amp; Calendars</td>
+            <td>Static desktop HTML tables and raw CSV/XML exports only.</td>
+            <td>Signed <code>.ics</code> feeds, branded <code>@media print</code> HTML (<code>/export/html</code>), and 4-sheet Excel XML (<code>/export/xlsx</code>).</td>
+          </tr>
+          <tr data-cat="ecosystem">
+            <td><span class="tag tag-green">Ecosystem</span></td>
+            <td>SIS/LMS Integration</td>
+            <td>No event notifications when solves complete or fail.</td>
+            <td>SSRF-guarded HTTPS webhooks (<code>/webhooks</code>) signed with <code>HMAC-SHA256</code> on <code>job.completed</code> / <code>job.failed</code>.</td>
+          </tr>
+          <tr data-cat="security">
+            <td><span class="tag tag-red">Security</span></td>
+            <td>Auth &amp; Multi-Tenancy</td>
+            <td>None. Anyone with disk access can mutate any schedule.</td>
+            <td>Cookie-backed RBAC (<code>ADMIN</code>, <code>SCHEDULER</code>, <code>VIEWER</code>, <code>STUDENT</code>), org isolation, rate limits, Helmet &amp; XML guardrails.</td>
+          </tr>
+          <tr data-cat="security">
+            <td><span class="tag tag-red">Security</span></td>
+            <td>Scale, Recovery &amp; Ops</td>
+            <td>Local desktop process; killing it leaves orphan work or blocked UI.</td>
+            <td>Split <code>src/api.ts</code> &amp; <code>src/workerProcess.ts</code>, orphan <code>RUNNING</code> recovery, <code>/cancel</code> SIGTERM, Prometheus <code>/metrics</code>, SHA-256 Docker &amp; CI.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="page-break"></div>
+
+    <!-- CHAPTER 2: SYSTEM ARCHITECTURE & SOLVE LIFECYCLE -->
+    <section id="architecture" class="chapter">
+      <div class="chapter-head">
+        <span class="chapter-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="2" y="3" width="6" height="6" rx="1" /><rect x="16" y="3" width="6" height="6" rx="1" /><rect x="9" y="15" width="6" height="6" rx="1" /><path d="M5 9v3h14V9M12 12v3" />
+          </svg>
+        </span>
+        <h2>2. Cloud-Native Architecture &amp; Async Solve Lifecycle (Archify Validated)</h2>
+      </div>
+      <p>
+        Running CPU-heavy C++ solver runs inside the same process as an HTTP server starves incoming API traffic. In <code>FET-204</code> (PR #72), we separated the HTTP surface (<code>src/api.ts</code>) from the BullMQ execution workers (<code>src/workerProcess.ts</code>) while preserving backward-compatible combined startup in <code>src/server.ts</code>. Workers run configurable concurrency capped dynamically by CPU count, ship inside a multi-stage <code>Dockerfile</code>, verify the FET 7.14.0 archive via SHA-256 checksums, and emit structured JSON logs alongside Prometheus <code>/metrics</code> counters.
+      </p>
+
+      <div class="diagram-frame">
+        <div class="visual-header">
+          <span class="visual-title">Archify Diagram 1 — Platform Topology (9/9 Artifact Checks · Showcase Profile · 0 Errors)</span>
+          <div class="no-print" style="display: flex; gap: 6px;">
+            <button class="btn" type="button" onclick="toggleArchifyIframe('iframe-arch', 'diagrams/fet-platform-architecture.html', this)">Embed Interactive Viewer</button>
+            <a class="btn btn-primary" href="diagrams/fet-platform-architecture.html" target="_blank" rel="noopener">Open Fullscreen Archify</a>
+          </div>
+        </div>
+        <img class="diagram-img" src="assets/archify-architecture.png" alt="Archify validated platform architecture showing Web UI, RBAC Auth, Express API, Observability, Neon PostgreSQL, Upstash Redis, Worker Pool, FET 7.14 plus Polisher, and SSRF-guarded Webhooks" onclick="openLightbox(this.src, this.alt)" />
+        <div id="iframe-arch"></div>
+      </div>
+
+      <div class="diagram-frame">
+        <div class="visual-header">
+          <span class="visual-title">Archify Diagram 2 — Async Portfolio Solve, Stream &amp; Export Sequence (9/9 Checks · 0 Errors)</span>
+          <div class="no-print" style="display: flex; gap: 6px;">
+            <button class="btn" type="button" onclick="toggleArchifyIframe('iframe-seq', 'diagrams/fet-solve-lifecycle.html', this)">Embed Interactive Viewer</button>
+            <a class="btn btn-primary" href="diagrams/fet-solve-lifecycle.html" target="_blank" rel="noopener">Open Fullscreen Archify</a>
+          </div>
+        </div>
+        <img class="diagram-img" src="assets/archify-sequence.png" alt="Archify validated sequence diagram tracing POST /generate revision snapshotting, BullMQ variant dispatch, SSE streaming, room-fit polishing, HMAC webhook delivery, and TQI comparison" onclick="openLightbox(this.src, this.alt)" />
+        <div id="iframe-seq"></div>
+      </div>
+    </section>
+
+    <div class="page-break"></div>
+
+    <!-- CHAPTER 3: OVERCOMING SOLVER & DIAGNOSTIC BOTTLENECKS -->
+    <section id="solver" class="chapter">
+      <div class="chapter-head">
+        <span class="chapter-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
+          </svg>
+        </span>
+        <h2>3. Overcoming FET Engine Algorithmic &amp; Diagnostic Limits</h2>
+      </div>
+      <p>
+        FET's recursive swapping algorithm finds valid timetables fast when data is consistent, but stops on its first valid seed and stays silent on root causes when over-constrained. Our solver tier wraps <code>fet-cl</code> inside a clean <code>SolverAdapter</code> abstraction, diagnoses failures structurally, runs up to 10 seeded portfolio variants in parallel, and tightens oversized room placements after the C++ solver finishes.
+      </p>
+
+      <!-- INTERACTIVE NANOBANANA FIGURE 2 -->
+      <div class="visual-stage" data-figure="solver">
+        <div class="visual-header">
+          <span class="visual-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" />
+            </svg>
+            Figure 2 — Portfolio Search, Infeasibility Prism &amp; Room-Fit Optimization (Click pins 1–5)
+          </span>
+          <span class="no-print" style="font-size: 8pt; color: var(--muted);">Click image to zoom · Click pins for solver internals</span>
+        </div>
+        <div class="hotspot-wrapper">
+          <img src="assets/fet-solver-portfolio.jpg" alt="Isometric solver pipeline with parallel blue streams passing constraint filters into a timetable grid, an amber conflict prism highlighting deadlocks, and a sizing laser trimming oversized rooms" onclick="openLightbox(this.src, this.alt)" />
+          <button class="pin active" type="button" style="left: 19%; top: 36%;" data-fig="solver" data-idx="0" aria-label="Pin 1: Multi-Seed Streams">1</button>
+          <button class="pin" type="button" style="left: 34%; top: 27%;" data-fig="solver" data-idx="1" aria-label="Pin 2: Pre-Solve Constraint Gates">2</button>
+          <button class="pin" type="button" style="left: 48%; top: 61%;" data-fig="solver" data-idx="2" aria-label="Pin 3: TQI Quality Ranking">3</button>
+          <button class="pin" type="button" style="left: 60%; top: 36%;" data-fig="solver" data-idx="3" aria-label="Pin 4: Infeasibility Diagnosis">4</button>
+          <button class="pin" type="button" style="left: 78%; top: 35%;" data-fig="solver" data-idx="4" aria-label="Pin 5: Local-Search Room Polisher">5</button>
+        </div>
+        <div class="hotspot-callout no-print" id="callout-solver" aria-live="polite"></div>
+        <div class="hotspot-legend" id="legend-solver"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="feature-box">
+          <h4>Pre-Solve Feasibility &amp; Tree Roll-Ups</h4>
+          <p><code>GET /diagnostics</code> propagates weekly activity loads down <code>YEAR -&gt; GROUP -&gt; SUBGROUP</code>, subtracts break and unavailable slots, detects overloaded room pools, and catches impossible <code>MinDays</code> bounds before queueing <code>fet-cl</code>.</p>
+        </div>
+        <div class="feature-box">
+          <h4>Conflict Clusters &amp; Relaxation Ranking</h4>
+          <p><code>POST /diagnose</code> combines snapshot diagnostics with failed job <code>unplacedActivityIds</code>, groups active constraints by entity cluster, and scores relaxation candidates with plain-English remediation steps.</p>
+        </div>
+        <div class="feature-box">
+          <h4>Portfolio Ranking (<code>variants: 1..10</code>)</h4>
+          <p><code>GET /jobs/compare</code> evaluates completed runs across room utilization, teacher equity (<code>1 / (1 + CV)</code>), student gap histograms, and soft conflicts into a single 0–100 Timetable Quality Index.</p>
+        </div>
+        <div class="feature-box">
+          <h4><code>SolverAdapter</code> &amp; Room-Fit Polisher</h4>
+          <p><code>polishScheduleRoomFit()</code> inspects unused non-virtual rooms per <code>(day, hour)</code> (respecting <code>realRooms</code>) and moves small cohorts out of oversized lecture halls without adding clashes.</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="page-break"></div>
+
+    <!-- CHAPTER 4: ACADEMIC OPERATIONS, SECURITY & ECOSYSTEM -->
+    <section id="operations" class="chapter">
+      <div class="chapter-head">
+        <span class="chapter-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+        </span>
+        <h2>4. Interactive Scheduling, Substitutions, Security &amp; Integrations</h2>
+      </div>
+      <p>
+        Publishing a timetable is only half the academic term. Rooms close for maintenance, instructors call in sick, and Student Information Systems expect automatic updates. We added sub-10ms clash checking for interactive edits, a substitute teacher/room ranker, curated constraint presets, multi-sheet Excel &amp; printable HTML exports, live calendar feeds, and signed outbound webhooks protected against SSRF.
+      </p>
+
+      <!-- INTERACTIVE NANOBANANA FIGURE 3 -->
+      <div class="visual-stage" data-figure="ops">
+        <div class="visual-header">
+          <span class="visual-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" />
+            </svg>
+            Figure 3 — Daily Operations, Interactive Edits, Exports &amp; Signed Webhooks (Click pins 1–5)
+          </span>
+          <span class="no-print" style="font-size: 8pt; color: var(--muted);">Click image to zoom · Click pins for endpoint details</span>
+        </div>
+        <div class="hotspot-wrapper">
+          <img src="assets/fet-ecosystem-ops.jpg" alt="Isometric illustration showing stacked multi-tab spreadsheet exports, floating timetable cards snapping onto a board, paired teacher-and-room substitution rings, pulsing calendar ring, and cobalt webhook lock shield" onclick="openLightbox(this.src, this.alt)" />
+          <button class="pin active" type="button" style="left: 16%; top: 78%;" data-fig="ops" data-idx="0" aria-label="Pin 1: HTML and Multi-Sheet Excel Exports">1</button>
+          <button class="pin" type="button" style="left: 38%; top: 45%;" data-fig="ops" data-idx="1" aria-label="Pin 2: Clash-Checked Drag and Drop Moves">2</button>
+          <button class="pin" type="button" style="left: 55%; top: 21%;" data-fig="ops" data-idx="2" aria-label="Pin 3: Daily Substitution Recommender">3</button>
+          <button class="pin" type="button" style="left: 81%; top: 32%;" data-fig="ops" data-idx="3" aria-label="Pin 4: Signed ICS Calendar Subscriptions">4</button>
+          <button class="pin" type="button" style="left: 71%; top: 71%;" data-fig="ops" data-idx="4" aria-label="Pin 5: SSRF-Guarded HMAC Webhooks">5</button>
+        </div>
+        <div class="hotspot-callout no-print" id="callout-ops" aria-live="polite"></div>
+        <div class="hotspot-legend" id="legend-ops"></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">Workflow Module</th>
+            <th style="width: 34%;">Key API Endpoints</th>
+            <th style="width: 42%;">Verification &amp; Guardrails Implemented</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Interactive Moves &amp; Partial Solve</strong></td>
+            <td><code>POST /jobs/:id/allocations/:aId/validate-move</code>, <code>/move</code>, <code>/resolve-subset</code></td>
+            <td>Validates teacher, hierarchical student, room, virtual <code>realRooms</code>, capacity &amp; availability; suggests swaps; pins locked slots for subset re-solves.</td>
+          </tr>
+          <tr>
+            <td><strong>Daily Substitution Assistant</strong></td>
+            <td><code>POST /jobs/:id/substitutions</code></td>
+            <td>Scores free qualified teachers (workload fairness) and unbooked real rooms (capacity fit &amp; same building) per impacted period.</td>
+          </tr>
+          <tr>
+            <td><strong>Presets &amp; Bulk Mutations</strong></td>
+            <td><code>GET/POST /constraints/presets</code>, <code>POST /activities/bulk</code>, <code>POST /constraints/bulk</code></td>
+            <td>5 Zod-verified policy presets with <code>dryRun</code> preview; up to 200 atomic items per transaction with sibling <code>total_duration</code> sync.</td>
+          </tr>
+          <tr>
+            <td><strong>Webhooks, Exports &amp; Feeds</strong></td>
+            <td><code>CRUD /webhooks</code>, <code>GET /export/{html,xlsx}</code>, <code>GET /calendar/:type/:name.ics</code></td>
+            <td>HTTPS + private-IP/metadata SSRF blocking, <code>X-FET-Signature-256</code> HMAC digests, XSS/XML-escaped outputs, and HMAC-signed <code>.ics</code> URLs.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="page-break"></div>
+
+    <!-- CHAPTER 5: BENCHMARKS, GROWTH & SONARCLOUD QUALITY ASSURANCE -->
+    <section id="benchmarks" class="chapter">
+      <div class="chapter-head">
+        <span class="chapter-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 3v18h18" /><rect x="7" y="10" width="3" height="7" /><rect x="12" y="6" width="3" height="11" /><rect x="17" y="13" width="3" height="4" />
+          </svg>
+        </span>
+        <h2>5. Seeded Benchmarks, Growth Metrics &amp; SonarCloud Verification</h2>
+      </div>
+      <p>
+        Every endpoint in the platform is backed by 8 real official and master FET datasets pre-ingested in Neon DB, totaling <strong>1,352 activities</strong>, <strong>125 rooms</strong>, and <strong>965 constraints</strong>. Across four tracked roadmap PRs (<code>#72</code>–<code>#75</code>), every delivery passed SonarCloud Quality Gate <strong>A</strong> with zero new bugs, zero security hotspots, and automated tests passing locally before push.
+      </p>
+
+      <div class="chart-grid">
+        <!-- GRAPH 2: NEON DB DATASETS -->
+        <div class="chart-card">
+          <div class="chart-top">
+            <div>
+              <h3 class="chart-title">Graph 2 — Seeded Official &amp; Master University Benchmarks in Neon DB (8 Datasets)</h3>
+              <p class="chart-subtitle">Sorted descending by scheduled activities (total: 1,352 activities, 965 constraints, 125 rooms).</p>
+            </div>
+            <div class="chart-controls no-print" id="controls-benchmarks"></div>
+          </div>
+          <div class="chart-mount" id="chart-benchmarks"></div>
+          <div class="no-print" style="margin-top: 6px;">
+            <button class="btn" type="button" onclick="toggleDataTable('table-benchmarks', this)">View Dataset Table</button>
+          </div>
+          <div class="raw-data-table" id="table-benchmarks"></div>
+        </div>
+
+        <!-- GRAPH 3: MILESTONE GROWTH -->
+        <div class="chart-card">
+          <div class="chart-top">
+            <div>
+              <h3 class="chart-title">Graph 3 — Git-Verified Platform Growth Across Engineering Milestones</h3>
+              <p class="chart-subtitle">Exact OpenAPI paths, HTTP operations, PostgreSQL tables, and test suites measured across git history.</p>
+            </div>
+            <div class="chart-controls no-print" id="controls-evolution"></div>
+          </div>
+          <div class="chart-mount" id="chart-evolution"></div>
+          <div class="no-print" style="margin-top: 6px;">
+            <button class="btn" type="button" onclick="toggleDataTable('table-evolution', this)">View Milestone Counts</button>
+          </div>
+          <div class="raw-data-table" id="table-evolution"></div>
+        </div>
+
+        <!-- GRAPH 4: SONARCLOUD & DELIVERY SCORECARD -->
+        <div class="chart-card">
+          <div class="chart-top">
+            <div>
+              <h3 class="chart-title">Graph 4 — Roadmap PR Delivery &amp; SonarCloud Quality Gate A Scorecard (#72–#75)</h3>
+              <p class="chart-subtitle">Incremental commits, passing targeted test counts, and new-code duplication density (all 4 PRs: 0 new issues, 0 hotspots).</p>
+            </div>
+            <div class="chart-controls no-print" id="controls-quality"></div>
+          </div>
+          <div class="chart-mount" id="chart-quality"></div>
+          <div class="no-print" style="margin-top: 6px;">
+            <button class="btn" type="button" onclick="toggleDataTable('table-quality', this)">View PR Verification Ledger</button>
+          </div>
+          <div class="raw-data-table" id="table-quality"></div>
+        </div>
+      </div>
+
+      <h3>PR #72–#75 Verification Ledger</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>PR</th>
+            <th>Scope &amp; Branch</th>
+            <th>Commits</th>
+            <th>Verified Tests</th>
+            <th>SonarCloud Quality Gate</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>#72</strong></td>
+            <td><code>FET-204</code>: Process split, pagination, JSON logger, <code>/metrics</code>, SHA-256 Docker &amp; CI</td>
+            <td>7</td>
+            <td><code>5/5</code> pass</td>
+            <td><span class="tag tag-green">PASSED · A</span> 0 issues · 0 hotspots · 0.0% dup</td>
+          </tr>
+          <tr>
+            <td><strong>#73</strong></td>
+            <td><code>FET-302</code>: <code>SolverAdapter</code>, room polisher, <code>/diagnose</code>, <code>1..10</code> variants, <code>/jobs/compare</code></td>
+            <td>6</td>
+            <td><code>4/4</code> pass</td>
+            <td><span class="tag tag-green">PASSED · A</span> 0 issues · 0 hotspots · 0.0% dup</td>
+          </tr>
+          <tr>
+            <td><strong>#74</strong></td>
+            <td><code>FET-304</code>: <code>/substitutions</code>, <code>/constraints/presets</code>, transactional <code>/bulk</code> APIs</td>
+            <td>5</td>
+            <td><code>3/3</code> pass</td>
+            <td><span class="tag tag-green">PASSED · A</span> 0 issues · 0 hotspots · 2.5% dup</td>
+          </tr>
+          <tr>
+            <td><strong>#75</strong></td>
+            <td><code>FET-305</code>: Signed <code>/webhooks</code> (SSRF/HMAC), HTML/Excel exports, full doc/Postman/PDF sync</td>
+            <td>5</td>
+            <td><code>4/4</code> pass</td>
+            <td><span class="tag tag-green">PASSED · A</span> 0 issues · 0 hotspots · 0.0% dup</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- ZOOM LIGHTBOX MODAL -->
+  <div class="lightbox no-print" id="lightbox" role="dialog" aria-modal="true" aria-label="Zoomed diagram viewer" onclick="if (event.target === this) closeLightbox()">
+    <div class="lightbox-dialog">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <span id="lightbox-caption" style="font-weight: 700; font-size: 9.5pt; color: var(--primary-dark);"></span>
+        <button class="btn" type="button" onclick="closeLightbox()">Close (Esc)</button>
+      </div>
+      <img id="lightbox-img" src="" alt="" />
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const HOTSPOTS = {
+        hero: [
+          {
+            title: '1. Isolated Legacy Desktop Box',
+            text: 'Original FET 7.14.0 reads and writes flat local XML files with single-user locks, no HTTP API, and no relational queryability.'
+          },
+          {
+            title: '2. Bidirectional XML & CSV Bridge',
+            text: 'fetImporter.ts and fetSerializer.ts translate any FET 5.x-7.x .fet file and 7 entity CSVs into normalized records cleanly, including <Real_Room> tags and auto-room fallback.'
+          },
+          {
+            title: '3. 20-Table Neon PostgreSQL + 8 GIN Indexes',
+            text: 'Stores institutions, 3-level student trees, split subactivities, constraints, allocations, RBAC sessions, orgs, revisions, and webhooks with versioned migrations.'
+          },
+          {
+            title: '4. Decoupled Queue & Split Worker Mesh',
+            text: 'src/api.ts enqueues seeded variants via Upstash Redis/BullMQ while src/workerProcess.ts scales fet-cl cores independently and streams live SSE events.'
+          },
+          {
+            title: '5. Multi-View Schedules & Ecosystem Outputs',
+            text: 'Serves teacher/student/room/day/conflict perspectives, Timetable Quality Index analytics, signed .ics calendars, HTML/Excel exports, and HMAC webhooks.'
+          }
+        ],
+        solver: [
+          {
+            title: '1. Parallel Multi-Seed Streams (variants: 1..10)',
+            text: 'deriveVariantSeed() launches up to 10 deterministic random seeds concurrently across worker cores rather than stopping on the first feasible timetable.'
+          },
+          {
+            title: '2. Pre-Solve Feasibility & Constraint Catalog',
+            text: 'GET /diagnostics propagates student-tree hours downward and rejects impossible room capacities, break-slot clashes, or tight MinDays bounds before spawning fet-cl.'
+          },
+          {
+            title: '3. Composite TQI Solution Grid (0-100)',
+            text: 'GET /jobs/compare ranks finished variants using placement completion, room utilization, teacher equity (1 / (1 + CV)), student gaps, and soft conflict weights.'
+          },
+          {
+            title: '4. Infeasibility Prism (POST /diagnose)',
+            text: 'Pairs snapshot checks with timeout highest_stage unplaced activities to aggregate conflict clusters and prioritize safe constraint relaxations.'
+          },
+          {
+            title: '5. Post-Solve Local-Search Room Polisher',
+            text: 'polishScheduleRoomFit() swaps small cohorts out of oversized lecture halls into fitting idle real rooms per (day, hour) at zero extra solver cost.'
+          }
+        ],
+        ops: [
+          {
+            title: '1. Branded HTML & 4-Sheet Excel XML Exports',
+            text: 'GET /jobs/:id/export/html outputs print-ready grids by view; /export/xlsx generates a 4-sheet SpreadsheetML workbook (Master, Teacher, Students, Room).'
+          },
+          {
+            title: '2. Clash-Checked Interactive Move & Swap',
+            text: 'POST /validate-move & /move check 6 conflict dimensions in under 10 ms, suggest legal swap chains, and invalidate Redis caches atomically.'
+          },
+          {
+            title: '3. Daily Cover & Substitution Engine',
+            text: 'POST /jobs/:id/substitutions matches an absent teacher or closed room with ranked free substitutes weighted by qualification, fairness, and room fit.'
+          },
+          {
+            title: '4. Signed Read-Only iCalendar Subscriptions',
+            text: 'GET /calendar/:type/:name.ics serves HMAC-signed RFC-5545 feeds so instructors, students, and room kiosks sync directly in Google/Outlook/Apple Calendars.'
+          },
+          {
+            title: '5. SSRF-Guarded HMAC-SHA256 Webhooks',
+            text: 'CRUD /webhooks enforces HTTPS, blocks loopback/RFC1918/metadata IPs, and delivers X-FET-Signature-256 signed job.completed and job.failed payloads.'
+          }
+        ]
+      };
+
+      function initHotspots() {
+        for (const [fig, items] of Object.entries(HOTSPOTS)) {
+          const callout = document.getElementById('callout-' + fig);
+          const legend = document.getElementById('legend-' + fig);
+          const pins = Array.from(document.querySelectorAll('.pin[data-fig="' + fig + '"]'));
+          const chips = [];
+
+          items.forEach((item, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'hotspot-chip' + (idx === 0 ? ' active' : '');
+            btn.innerHTML = '<span class="chip-num">' + (idx + 1) + '</span><span><strong>' + item.title.replace(/^\d+\.\s*/, '') + '</strong><br><span style="color:var(--muted);">' + item.text + '</span></span>';
+            btn.addEventListener('click', () => activate(idx));
+            legend.appendChild(btn);
+            chips.push(btn);
+          });
+
+          function activate(activeIdx) {
+            pins.forEach((p, i) => p.classList.toggle('active', i === activeIdx));
+            chips.forEach((c, i) => c.classList.toggle('active', i === activeIdx));
+            const cur = items[activeIdx];
+            callout.innerHTML = '<strong>' + cur.title + ':</strong> ' + cur.text;
+          }
+
+          pins.forEach((p) => {
+            p.addEventListener('click', () => activate(Number(p.dataset.idx)));
+          });
+          activate(0);
+        }
+      }
+
+      // Theme toggle
+      const themeBtn = document.getElementById('theme-toggle');
+      themeBtn.addEventListener('click', () => {
+        const html = document.documentElement;
+        const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        html.setAttribute('data-theme', next);
+        themeBtn.textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+      });
+
+      // Category filter on comparison table
+      const filterPills = document.querySelectorAll('.filter-pill');
+      const tableRows = document.querySelectorAll('#comparison-table tbody tr');
+      filterPills.forEach((pill) => {
+        pill.addEventListener('click', () => {
+          filterPills.forEach((b) => b.classList.remove('active'));
+          pill.classList.add('active');
+          const cat = pill.dataset.filter;
+          tableRows.forEach((row) => {
+            row.classList.toggle('hidden-row', cat !== 'all' && row.dataset.cat !== cat);
+          });
+        });
+      });
+
+      // Lightbox
+      window.openLightbox = function (src, caption) {
+        document.getElementById('lightbox-img').src = src;
+        document.getElementById('lightbox-caption').textContent = caption || '';
+        document.getElementById('lightbox').classList.add('open');
+      };
+      window.closeLightbox = function () {
+        document.getElementById('lightbox').classList.remove('open');
+      };
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') window.closeLightbox();
+      });
+
+      window.toggleArchifyIframe = function (targetId, url, btn) {
+        const host = document.getElementById(targetId);
+        if (host.innerHTML) {
+          host.innerHTML = '';
+          btn.textContent = 'Embed Interactive Viewer';
+          return;
+        }
+        host.innerHTML = '<iframe class="archify-iframe" src="' + url + '" title="Interactive Archify Diagram"></iframe>';
+        btn.textContent = 'Hide Interactive Viewer';
+      };
+
+      window.toggleDataTable = function (tableId, btn) {
+        const el = document.getElementById(tableId);
+        const open = el.classList.toggle('open');
+        btn.textContent = open ? 'Hide Data Table' : 'View Numeric Rubric';
+      };
+
+      // SVG Graph Helpers
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      function svgEl(tag, attrs, text) {
+        const el = document.createElementNS(SVG_NS, tag);
+        for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+        if (text !== undefined) el.textContent = String(text);
+        return el;
+      }
+
+      function attachTooltip(mount) {
+        let tip = mount.querySelector('.chart-tooltip');
+        if (!tip) {
+          tip = document.createElement('div');
+          tip.className = 'chart-tooltip';
+          mount.appendChild(tip);
+        }
+        return {
+          node: tip,
+          show(evt, html) {
+            tip.innerHTML = html;
+            const rect = mount.getBoundingClientRect();
+            const x = Math.min(rect.width - 180, Math.max(8, evt.clientX - rect.left + 12));
+            const y = Math.max(8, evt.clientY - rect.top - 32);
+            tip.style.left = x + 'px';
+            tip.style.top = y + 'px';
+            tip.style.opacity = '1';
+          },
+          hide() {
+            tip.style.opacity = '0';
+          }
+        };
+      }
+
+      function buildTable(containerId, headers, rows) {
+        const box = document.getElementById(containerId);
+        const th = headers.map((h) => '<th>' + h + '</th>').join('');
+        const tr = rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('');
+        box.innerHTML = '<table><thead><tr>' + th + '</tr></thead><tbody>' + tr + '</tbody></table>';
+      }
+
+      // GRAPH 1: CAPABILITY RADAR
+      function renderRadarChart() {
+        const axes = [
+          'RBAC & Security',
+          'Relational DB',
+          'Diagnostics',
+          'Portfolio TQI',
+          'SSE & Recovery',
+          'Moves & Subs',
+          'Webhooks & Feeds',
+          'DevOps & CI'
+        ];
+        const series = [
+          { id: 'desktop', label: 'Desktop FET 7.14.0 CLI', color: '#D97706', values: [0, 1, 2, 1, 1, 2, 1, 1], dash: '5,4', visible: true },
+          { id: 'platform', label: 'fet-server Cloud Platform', color: '#1E40AF', values: [9.5, 9.8, 9.5, 9.4, 9.5, 9.6, 9.5, 9.5], dash: '', visible: true }
+        ];
+
+        buildTable('table-radar', ['Dimension', 'Desktop FET 7.14.0', 'fet-server Platform'], axes.map((a, i) => [a, series[0].values[i] + ' / 10', series[1].values[i] + ' / 10']));
+
+        const controls = document.getElementById('controls-radar');
+        const mount = document.getElementById('chart-radar');
+        const tip = attachTooltip(mount);
+
+        function draw() {
+          mount.querySelectorAll('svg').forEach((n) => n.remove());
+          const W = 760, H = 320, cx = 380, cy = 160, R = 112;
+          const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Capability radar chart comparing Desktop FET against fet-server' });
+
+          [2, 4, 6, 8, 10].forEach((ring) => {
+            const pts = axes.map((_, i) => {
+              const ang = -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
+              const r = (ring / 10) * R;
+              return (cx + r * Math.cos(ang)).toFixed(1) + ',' + (cy + r * Math.sin(ang)).toFixed(1);
+            }).join(' ');
+            svg.appendChild(svgEl('polygon', { points: pts, fill: 'none', stroke: '#CBD5E1', 'stroke-width': ring === 10 ? 1.4 : 0.8 }));
+            svg.appendChild(svgEl('text', { x: cx + 4, y: cy - (ring / 10) * R - 2, fill: '#64748B', 'font-size': 9, 'font-family': 'Fira Code, monospace' }, ring));
+          });
+
+          axes.forEach((label, i) => {
+            const ang = -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
+            const x2 = cx + R * Math.cos(ang);
+            const y2 = cy + R * Math.sin(ang);
+            svg.appendChild(svgEl('line', { x1: cx, y1: cy, x2, y2, stroke: '#CBD5E1', 'stroke-width': 0.9 }));
+            const lx = cx + (R + 20) * Math.cos(ang);
+            const ly = cy + (R + 18) * Math.sin(ang);
+            let anchor = 'end';
+            if (Math.abs(Math.cos(ang)) < 0.2) anchor = 'middle';
+            else if (Math.cos(ang) > 0) anchor = 'start';
+            svg.appendChild(svgEl('text', { x: lx, y: ly + 4, 'text-anchor': anchor, fill: '#0F172A', 'font-size': 10.5, 'font-weight': 700 }, label));
+          });
+
+          series.forEach((s) => {
+            if (!s.visible) return;
+            const pts = s.values.map((v, i) => {
+              const ang = -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
+              const r = (v / 10) * R;
+              return [cx + r * Math.cos(ang), cy + r * Math.sin(ang)];
+            });
+            svg.appendChild(svgEl('polygon', {
+              points: pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' '),
+              fill: s.color,
+              'fill-opacity': s.id === 'platform' ? 0.22 : 0.16,
+              stroke: s.color,
+              'stroke-width': 2.2,
+              'stroke-dasharray': s.dash
+            }));
+            pts.forEach((p, i) => {
+              const dot = svgEl('circle', { cx: p[0], cy: p[1], r: 4.2, fill: s.color, stroke: '#FFFFFF', 'stroke-width': 1.5, tabindex: 0 });
+              const show = (evt) => tip.show(evt, '<strong>' + axes[i] + '</strong><br>' + s.label + ': ' + s.values[i] + '/10');
+              dot.addEventListener('mousemove', show);
+              dot.addEventListener('mouseleave', () => tip.hide());
+              svg.appendChild(dot);
+            });
+          });
+
+          // Static top-left legend for PDF clarity
+          series.forEach((s, idx) => {
+            const ly = 22 + idx * 18;
+            svg.appendChild(svgEl('rect', { x: 14, y: ly - 9, width: 12, height: 10, rx: 2, fill: s.color }));
+            svg.appendChild(svgEl('text', { x: 32, y: ly, fill: '#0F172A', 'font-size': 10, 'font-weight': 600 }, s.label));
+          });
+
+          mount.insertBefore(svg, tip.node);
+        }
+
+        series.forEach((s) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'series-toggle';
+          b.setAttribute('aria-pressed', 'true');
+          b.innerHTML = '<span class="series-swatch" style="background:' + s.color + '"></span>' + s.label;
+          b.addEventListener('click', () => {
+            s.visible = !s.visible;
+            b.setAttribute('aria-pressed', String(s.visible));
+            draw();
+          });
+          controls.appendChild(b);
+        });
+        draw();
+      }
+
+      // GRAPH 2: BENCHMARKS HORIZONTAL GROUPED BAR CHART
+      function renderBenchmarksChart() {
+        const data = [
+          { name: 'official-german-virtual-rooms', activities: 589, constraints: 216, rooms: 38 },
+          { name: 'official-batna-university', activities: 298, constraints: 215, rooms: 40 },
+          { name: 'official-anna-university', activities: 164, constraints: 125, rooms: 16 },
+          { name: 'official-sharif-university', activities: 136, constraints: 189, rooms: 9 },
+          { name: 'official-argentina-isj', activities: 116, constraints: 157, rooms: 6 },
+          { name: 'full-university-ingestion', activities: 28, constraints: 38, rooms: 9 },
+          { name: 'university-timetable', activities: 18, constraints: 20, rooms: 5 },
+          { name: 'small-quick-test', activities: 3, constraints: 5, rooms: 2 }
+        ];
+        const series = [
+          { key: 'activities', label: 'Activities (Total 1,352)', color: '#1E40AF', visible: true },
+          { key: 'constraints', label: 'Constraints (Total 965)', color: '#D97706', visible: true },
+          { key: 'rooms', label: 'Rooms (Total 125)', color: '#3B82F6', visible: true }
+        ];
+
+        buildTable('table-benchmarks', ['Dataset Slug', 'Activities', 'Constraints', 'Rooms'], data.map((d) => ['<code>' + d.name + '</code>', d.activities, d.constraints, d.rooms]));
+
+        const controls = document.getElementById('controls-benchmarks');
+        const mount = document.getElementById('chart-benchmarks');
+        const tip = attachTooltip(mount);
+
+        function draw() {
+          mount.querySelectorAll('svg').forEach((n) => n.remove());
+          const visibleSeries = series.filter((s) => s.visible);
+          const W = 820, padL = 215, padR = 54, padT = 24, padB = 34;
+          const rowH = 34;
+          const H = padT + data.length * rowH + padB;
+          const chartW = W - padL - padR;
+          const maxVal = 620;
+          const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Seeded university datasets bar chart' });
+
+          [0, 150, 300, 450, 600].forEach((tick) => {
+            const x = padL + (tick / maxVal) * chartW;
+            svg.appendChild(svgEl('line', { x1: x, y1: padT, x2: x, y2: H - padB, stroke: '#E2E8F0', 'stroke-width': 1 }));
+            svg.appendChild(svgEl('text', { x, y: H - padB + 15, 'text-anchor': 'middle', fill: '#64748B', 'font-size': 9.5, 'font-family': 'Fira Code, monospace' }, tick));
+          });
+
+          data.forEach((d, idx) => {
+            const y0 = padT + idx * rowH;
+            svg.appendChild(svgEl('text', { x: padL - 10, y: y0 + 18, 'text-anchor': 'end', fill: '#0F172A', 'font-size': 9.5, 'font-family': 'Fira Code, monospace', 'font-weight': 600 }, d.name));
+            const barH = Math.max(6, Math.min(9, 24 / Math.max(1, visibleSeries.length)));
+            visibleSeries.forEach((s, sIdx) => {
+              const val = d[s.key];
+              const w = Math.max(2, (val / maxVal) * chartW);
+              const by = y0 + 5 + sIdx * (barH + 1.5);
+              const rect = svgEl('rect', { x: padL, y: by, width: w, height: barH, rx: 2, fill: s.color });
+              rect.addEventListener('mousemove', (evt) => tip.show(evt, '<strong>' + d.name + '</strong><br>' + s.label.split(' ')[0] + ': ' + val));
+              rect.addEventListener('mouseleave', () => tip.hide());
+              svg.appendChild(rect);
+              if (sIdx === 0 || val >= 35) {
+                svg.appendChild(svgEl('text', { x: padL + w + 5, y: by + barH - 0.5, fill: '#334155', 'font-size': 8.2, 'font-family': 'Fira Code, monospace', 'font-weight': 600 }, val));
+              }
+            });
+          });
+
+          // Print-safe legend
+          visibleSeries.forEach((s, i) => {
+            const lx = padL + i * 195;
+            svg.appendChild(svgEl('rect', { x: lx, y: 5, width: 10, height: 10, rx: 2, fill: s.color }));
+            svg.appendChild(svgEl('text', { x: lx + 14, y: 13.5, fill: '#0F172A', 'font-size': 9.2, 'font-weight': 600 }, s.label));
+          });
+
+          mount.insertBefore(svg, tip.node);
+        }
+
+        series.forEach((s) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'series-toggle';
+          b.setAttribute('aria-pressed', 'true');
+          b.innerHTML = '<span class="series-swatch" style="background:' + s.color + '"></span>' + s.label;
+          b.addEventListener('click', () => {
+            s.visible = !s.visible;
+            b.setAttribute('aria-pressed', String(s.visible));
+            draw();
+          });
+          controls.appendChild(b);
+        });
+        draw();
+      }
+
+      // GRAPH 3: MILESTONE GROWTH COLUMN CHART
+      function renderEvolutionChart() {
+        const stages = [
+          { label: 'FET 7.14 CLI', paths: 0, ops: 0, tables: 0, tests: 0 },
+          { label: 'v2.0.0 Core', paths: 46, ops: 68, tables: 13, tests: 0 },
+          { label: 'Sprints 1-3', paths: 64, ops: 86, tables: 19, tests: 9 },
+          { label: 'develop (#72-#74)', paths: 71, ops: 94, tables: 19, tests: 12 },
+          { label: 'Full Platform (+#75)', paths: 75, ops: 100, tables: 20, tests: 13 }
+        ];
+        const series = [
+          { key: 'paths', label: 'OpenAPI Paths', color: '#1E40AF', visible: true },
+          { key: 'ops', label: 'HTTP Operations', color: '#3B82F6', visible: true },
+          { key: 'tables', label: 'DB Tables', color: '#D97706', visible: true },
+          { key: 'tests', label: 'Test Suites', color: '#15803D', visible: true }
+        ];
+
+        buildTable('table-evolution', ['Milestone', 'OpenAPI Paths', 'HTTP Operations', 'DB Tables', 'Test Suites'], stages.map((s) => [s.label, s.paths, s.ops, s.tables, s.tests]));
+
+        const controls = document.getElementById('controls-evolution');
+        const mount = document.getElementById('chart-evolution');
+        const tip = attachTooltip(mount);
+
+        function draw() {
+          mount.querySelectorAll('svg').forEach((n) => n.remove());
+          const vis = series.filter((s) => s.visible);
+          const W = 820, H = 250, padL = 44, padR = 20, padT = 30, padB = 38;
+          const chartW = W - padL - padR, chartH = H - padT - padB;
+          const maxV = 110;
+          const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Platform evolution chart across milestones' });
+
+          [0, 25, 50, 75, 100].forEach((t) => {
+            const y = padT + chartH - (t / maxV) * chartH;
+            svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#E2E8F0', 'stroke-width': 1 }));
+            svg.appendChild(svgEl('text', { x: padL - 8, y: y + 3, 'text-anchor': 'end', fill: '#64748B', 'font-size': 9, 'font-family': 'Fira Code, monospace' }, t));
+          });
+
+          const groupW = chartW / stages.length;
+          stages.forEach((st, idx) => {
+            const gx = padL + idx * groupW;
+            svg.appendChild(svgEl('text', { x: gx + groupW / 2, y: H - 14, 'text-anchor': 'middle', fill: '#0F172A', 'font-size': 9.5, 'font-weight': 700 }, st.label));
+            const bw = Math.min(26, (groupW - 24) / Math.max(1, vis.length));
+            const startX = gx + (groupW - vis.length * (bw + 4)) / 2;
+            vis.forEach((s, si) => {
+              const val = st[s.key];
+              const bh = Math.max(1, (val / maxV) * chartH);
+              const bx = startX + si * (bw + 4);
+              const by = padT + chartH - bh;
+              const rect = svgEl('rect', { x: bx, y: by, width: bw, height: bh, rx: 3, fill: s.color });
+              rect.addEventListener('mousemove', (evt) => tip.show(evt, '<strong>' + st.label + '</strong><br>' + s.label + ': ' + val));
+              rect.addEventListener('mouseleave', () => tip.hide());
+              svg.appendChild(rect);
+              svg.appendChild(svgEl('text', { x: bx + bw / 2, y: by - 4, 'text-anchor': 'middle', fill: '#0F172A', 'font-size': 8.2, 'font-family': 'Fira Code, monospace', 'font-weight': 700 }, val));
+            });
+          });
+
+          vis.forEach((s, i) => {
+            const lx = padL + i * 160;
+            svg.appendChild(svgEl('rect', { x: lx, y: 6, width: 10, height: 10, rx: 2, fill: s.color }));
+            svg.appendChild(svgEl('text', { x: lx + 14, y: 14.5, fill: '#0F172A', 'font-size': 9.2, 'font-weight': 600 }, s.label));
+          });
+
+          mount.insertBefore(svg, tip.node);
+        }
+
+        series.forEach((s) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'series-toggle';
+          b.setAttribute('aria-pressed', 'true');
+          b.innerHTML = '<span class="series-swatch" style="background:' + s.color + '"></span>' + s.label;
+          b.addEventListener('click', () => {
+            s.visible = !s.visible;
+            b.setAttribute('aria-pressed', String(s.visible));
+            draw();
+          });
+          controls.appendChild(b);
+        });
+        draw();
+      }
+
+      // GRAPH 4: PR QUALITY GATE A SCORECARD
+      function renderQualityChart() {
+        const prs = [
+          { pr: 'PR #72 (FET-204)', commits: 7, tests: 5, dup: 0.0, issues: 0 },
+          { pr: 'PR #73 (FET-302)', commits: 6, tests: 4, dup: 0.0, issues: 0 },
+          { pr: 'PR #74 (FET-304)', commits: 5, tests: 3, dup: 2.5, issues: 0 },
+          { pr: 'PR #75 (FET-305)', commits: 5, tests: 4, dup: 0.0, issues: 0 }
+        ];
+        const series = [
+          { key: 'commits', label: 'Commits', color: '#1E40AF', visible: true },
+          { key: 'tests', label: 'Tests Passing', color: '#15803D', visible: true },
+          { key: 'dup', label: 'Duplication % (< 3.0% limit)', color: '#D97706', visible: true }
+        ];
+
+        buildTable('table-quality', ['Pull Request', 'Commits', 'Suite Tests', 'Duplication %', 'New Issues / Hotspots'], prs.map((p) => [p.pr, p.commits, p.tests, p.dup.toFixed(1) + '%', p.issues + ' / 0']));
+
+        const controls = document.getElementById('controls-quality');
+        const mount = document.getElementById('chart-quality');
+        const tip = attachTooltip(mount);
+
+        function draw() {
+          mount.querySelectorAll('svg').forEach((n) => n.remove());
+          const vis = series.filter((s) => s.visible);
+          const W = 820, H = 220, padL = 44, padR = 20, padT = 30, padB = 36;
+          const chartW = W - padL - padR, chartH = H - padT - padB;
+          const maxV = 8;
+          const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'PR delivery and SonarCloud metrics chart' });
+
+          [0, 2, 4, 6, 8].forEach((t) => {
+            const y = padT + chartH - (t / maxV) * chartH;
+            svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#E2E8F0', 'stroke-width': 1 }));
+            svg.appendChild(svgEl('text', { x: padL - 8, y: y + 3, 'text-anchor': 'end', fill: '#64748B', 'font-size': 9, 'font-family': 'Fira Code, monospace' }, t));
+          });
+
+          // 3.0% threshold line (label placed cleanly in top legend to avoid bar collision)
+          const threshY = padT + chartH - (3 / maxV) * chartH;
+          svg.appendChild(svgEl('line', { x1: padL, y1: threshY, x2: W - padR, y2: threshY, stroke: '#DC2626', 'stroke-width': 1.2, 'stroke-dasharray': '5,4' }));
+
+          const groupW = chartW / prs.length;
+          prs.forEach((p, idx) => {
+            const gx = padL + idx * groupW;
+            svg.appendChild(svgEl('text', { x: gx + groupW / 2, y: H - 14, 'text-anchor': 'middle', fill: '#0F172A', 'font-size': 9.5, 'font-weight': 700 }, p.pr));
+            const bw = Math.min(30, (groupW - 36) / Math.max(1, vis.length));
+            const startX = gx + (groupW - vis.length * (bw + 6)) / 2;
+            vis.forEach((s, si) => {
+              const val = p[s.key];
+              const bh = Math.max(2, (val / maxV) * chartH);
+              const bx = startX + si * (bw + 6);
+              const by = padT + chartH - bh;
+              const rect = svgEl('rect', { x: bx, y: by, width: bw, height: bh, rx: 3, fill: s.color });
+              rect.addEventListener('mousemove', (evt) => tip.show(evt, '<strong>' + p.pr + '</strong><br>' + s.label + ': ' + (s.key === 'dup' ? val.toFixed(1) + '%' : val)));
+              rect.addEventListener('mouseleave', () => tip.hide());
+              svg.appendChild(rect);
+              svg.appendChild(svgEl('text', { x: bx + bw / 2, y: by - 4, 'text-anchor': 'middle', fill: '#0F172A', 'font-size': 8.5, 'font-family': 'Fira Code, monospace', 'font-weight': 700 }, s.key === 'dup' ? val.toFixed(1) + '%' : val));
+            });
+          });
+
+          vis.forEach((s, i) => {
+            const lx = padL + i * 165;
+            svg.appendChild(svgEl('rect', { x: lx, y: 6, width: 10, height: 10, rx: 2, fill: s.color }));
+            svg.appendChild(svgEl('text', { x: lx + 14, y: 14.5, fill: '#0F172A', 'font-size': 9.2, 'font-weight': 600 }, s.label));
+          });
+          svg.appendChild(svgEl('line', { x1: padL + 540, y1: 11, x2: padL + 562, y2: 11, stroke: '#DC2626', 'stroke-width': 1.6, 'stroke-dasharray': '4,3' }));
+          svg.appendChild(svgEl('text', { x: padL + 568, y: 14.5, fill: '#DC2626', 'font-size': 9, 'font-weight': 700 }, 'Sonar Cap: 3.0%'));
+
+          mount.insertBefore(svg, tip.node);
+        }
+
+        series.forEach((s) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'series-toggle';
+          b.setAttribute('aria-pressed', 'true');
+          b.innerHTML = '<span class="series-swatch" style="background:' + s.color + '"></span>' + s.label;
+          b.addEventListener('click', () => {
+            s.visible = !s.visible;
+            b.setAttribute('aria-pressed', String(s.visible));
+            draw();
+          });
+          controls.appendChild(b);
+        });
+        draw();
+      }
+
+      initHotspots();
+      renderRadarChart();
+      renderBenchmarksChart();
+      renderEvolutionChart();
+      renderQualityChart();
+    })();
+  </script>
+</body>
+</html>
