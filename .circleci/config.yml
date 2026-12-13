@@ -1,0 +1,122 @@
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/node:20.18
+    resource_class: medium
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - v1-npm-{{ checksum "package-lock.json" }}
+            - v1-npm-
+      - run:
+          name: Install dependencies cleanly
+          command: npm ci --ignore-scripts
+      - save_cache:
+          key: v1-npm-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+      - run:
+          name: TypeScript typecheck
+          command: ./node_modules/.bin/tsc --noEmit
+      - run:
+          name: Run test suite
+          command: npm test
+      - run:
+          name: Validate OpenAPI 3.0.3 YAML and internal refs
+          command: |
+            python3 -c "import yaml" >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml)
+            python3 - <<'PY'
+            import yaml
+
+            with open('docs/openapi.yml', 'r', encoding='utf-8') as f:
+                spec = yaml.safe_load(f)
+
+            assert spec.get('openapi') == '3.0.3', f"Unexpected OpenAPI version: {spec.get('openapi')}"
+
+            def verify_refs(node):
+                if isinstance(node, dict):
+                    ref = node.get('$ref')
+                    if isinstance(ref, str) and ref.startswith('#/'):
+                        cur = spec
+                        for part in ref[2:].split('/'):
+                            part = part.replace('~1', '/').replace('~0', '~')
+                            assert part in cur, f"Broken $ref: {ref}"
+                            cur = cur[part]
+                    for v in node.values():
+                        verify_refs(v)
+                elif isinstance(node, list):
+                    for item in node:
+                        verify_refs(item)
+
+            verify_refs(spec)
+            print(f"OpenAPI OK: {len(spec.get('paths', {}))} paths")
+            PY
+
+  notify-slack:
+    docker:
+      - image: cimg/node:20.18
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Post branch build summary to Slack
+          command: |
+            if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+              echo "SLACK_WEBHOOK_URL is not configured; skipping Slack notification."
+              exit 0
+            fi
+            REPO_NAME="${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}"
+            SHORT_SHA="${CIRCLE_SHA1:0:7}"
+            COMMIT_SUBJECT=$(git log -1 --format='%s')
+            AUTHOR=$(git log -1 --format='%an')
+            COMMIT_URL="https://github.com/${REPO_NAME}/commit/${CIRCLE_SHA1}"
+            PAYLOAD=$(jq -n \
+              --arg repo "$REPO_NAME" \
+              --arg branch "$CIRCLE_BRANCH" \
+              --arg short_sha "$SHORT_SHA" \
+              --arg subject "$COMMIT_SUBJECT" \
+              --arg author "$AUTHOR" \
+              --arg commit_url "$COMMIT_URL" \
+              --arg build_url "${CIRCLE_BUILD_URL:-}" \
+              '{
+                text: ("CircleCI passed on " + $repo + " [" + $branch + "] (" + $short_sha + "): " + $subject),
+                blocks: [
+                  {
+                    type: "header",
+                    text: { type: "plain_text", text: ("Backend CI Passed on " + $branch), emoji: true }
+                  },
+                  {
+                    type: "section",
+                    text: { type: "mrkdwn", text: ("*<" + $commit_url + "|`" + $short_sha + "` — " + $subject + ">*") }
+                  },
+                  {
+                    type: "section",
+                    fields: [
+                      { type: "mrkdwn", text: ("*Repository:*\n`" + $repo + "`") },
+                      { type: "mrkdwn", text: ("*Author:*\n" + $author) },
+                      { type: "mrkdwn", text: ("*Pipeline:*\n<" + $build_url + "|View CircleCI>") }
+                    ]
+                  }
+                ]
+              }')
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              -fsSL -X POST \
+              -H "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "$SLACK_WEBHOOK_URL"
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test
+      - notify-slack:
+          requires:
+            - build-and-test
+          filters:
+            branches:
+              only:
+                - develop
+                - main
