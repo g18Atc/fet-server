@@ -1,0 +1,67 @@
+name: CI Quality Gate
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  push:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: TypeScript, Tests, and OpenAPI Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies cleanly
+        run: npm ci --ignore-scripts
+
+      - name: TypeScript typecheck
+        run: ./node_modules/.bin/tsc --noEmit
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Validate OpenAPI 3.0.3 YAML and internal refs
+        run: |
+          python3 - <<'PY'
+          import yaml
+
+          with open('docs/openapi.yml', 'r', encoding='utf-8') as f:
+              spec = yaml.safe_load(f)
+
+          assert spec.get('openapi') == '3.0.3', f"Unexpected OpenAPI version: {spec.get('openapi')}"
+
+          def verify_refs(node):
+              if isinstance(node, dict):
+                  ref = node.get('$ref')
+                  if isinstance(ref, str) and ref.startswith('#/'):
+                      cur = spec
+                      for part in ref[2:].split('/'):
+                          part = part.replace('~1', '/').replace('~0', '~')
+                          assert part in cur, f"Broken $ref: {ref}"
+                          cur = cur[part]
+                  for v in node.values():
+                      verify_refs(v)
+              elif isinstance(node, list):
+                  for item in node:
+                      verify_refs(item)
+
+          verify_refs(spec)
+          print(f"OpenAPI OK: {len(spec.get('paths', {}))} paths")
+          PY

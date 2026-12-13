@@ -4,6 +4,7 @@ import { promisify } from 'util';
 import * as fs from 'fs/promises';
 import { constants as fsConstants } from 'fs';
 import { pool } from '../config/db';
+import { renderPrometheusMetrics } from '../config/metrics';
 import { redis, withTimeout } from '../config/redis';
 import { fetQueue, resolveFetEnginePaths } from '../worker/fetWorker';
 
@@ -116,4 +117,11 @@ healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
     },
     timestamp: new Date().toISOString(),
   });
+});
+
+// 3. Prometheus operational metrics endpoint
+healthRouter.get('/metrics', async (_req: Request, res: Response) => {
+  const queue = await getQueueCounts();
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.status(200).send(renderPrometheusMetrics(queue));
 });

@@ -11,6 +11,18 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
   - Added `GET /api/projects/:projectId/constraints/presets` and `POST /api/projects/:projectId/constraints/presets` (with `dryRun` preview mode) expanding curated academic policies into schema-validated FET constraints.
 - **Transactional Bulk Operations (`FET-304`, `src/routes/entities.ts`, `src/routes/constraints.ts`):**
   - Added `POST /api/projects/:projectId/activities/bulk` and `POST /api/projects/:projectId/constraints/bulk` supporting atomic `create`, `update`, and `delete` batches (including sibling `total_duration` sync).
+- **Automated Infeasibility Diagnosis (`FET-302`, `src/services/diagnoseService.ts`, `src/routes/projects.ts`):**
+  - Added `POST /api/projects/:projectId/diagnose` combining pre-solve diagnostics with optional failed/timed-out job unplaced activity context to return prioritized `conflictClusters`, `relaxationCandidates`, `bottleneckActivityIds`, and actionable `remediationSteps`.
+- **Expanded Multi-Seed Portfolio Search & Comparison (`FET-302`, `src/services/portfolioService.ts`, `src/routes/projects.ts`):**
+  - Expanded `POST /api/projects/:projectId/generate` to support `variants: 1..10`, `selectionMode` (`all | best`), and `solver` (`fet-cl`), with deterministic seed derivation across variants.
+  - Added `GET /api/projects/:projectId/jobs/compare` comparing completed variants side-by-side by Timetable Quality Index (0–100), soft conflict weight, teacher workload equity, room utilization, and student gaps.
+- **Pluggable `SolverAdapter` & Post-Solve Polisher (`FET-302`, `src/services/solverAdapter.ts`):**
+  - Added `SolverAdapter` interface (`FetClSolverAdapter` default) and `polishScheduleRoomFit()` local-search helper to tighten oversized room placements without introducing clashes.
+- **FET-204 Scalability, Containerization, Observability & Pagination (`src/api.ts`, `src/workerProcess.ts`, `Dockerfile`, `.github/workflows/ci.yml`):**
+  - Added optional `?limit=1..200&offset=&search=` pagination to `GET /api/projects/:projectId/constraints` and `GET /api/jobs/:jobId/allocations` via shared `runPaginatedQuery`.
+  - Decoupled HTTP API (`npm run start:api`) and BullMQ Worker (`npm run start:worker`) entrypoints with clamped `WORKER_CONCURRENCY` (`src/worker/workerConfig.ts`).
+  - Added structured JSON logger + `X-Request-Id` middleware (`src/config/logger.ts`), Prometheus `GET /metrics` exposition (`src/config/metrics.ts`), optional `FET_ARCHIVE_SHA256` verification in `scripts/install-fet.js`, multi-stage non-root `Dockerfile`, GitHub Actions CI (`ci.yml`), and cleaned `.gitignore`.
+  - Documented specs in `docs/fet-204-srs.md`, `docs/fet-204-sdd.md`, `docs/openapi.yml`, and `tests/fet-204-ops-pagination.test.js`.
 - **Cookie-Backed RBAC Authentication & Project Access Control (`src/routes/auth.ts`, `src/middleware/auth.ts`, `src/services/authService.ts`):**
   - Added `users`, `sessions`, and `project_memberships` tables in `db/schema.sql` and `src/config/db.ts` (16 tables total).
   - Added `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, and `POST /api/auth/logout` with scrypt password hashing and `httpOnly` `fet.session` cookies.

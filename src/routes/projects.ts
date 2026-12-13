@@ -21,6 +21,9 @@ import {
   slugify,
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
+import { diagnoseProjectInfeasibility } from '../services/diagnoseService';
+import { compareProjectVariants } from '../services/portfolioService';
+import { getSolverAdapter } from '../services/solverAdapter';
 import { authorize } from '../middleware/auth';
 import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLimit';
 import { rejectUnsafeXmlBody } from '../xml/xmlSecurity';
@@ -46,7 +49,9 @@ const UpdateProjectSchema = z.object({
 
 const GenerateProjectSchema = z.object({
   timeLimitSeconds: z.number().int().min(5).max(600).default(60),
-  variants: z.number().int().min(1).max(3).default(1),
+  variants: z.number().int().min(1).max(10).default(1),
+  selectionMode: z.enum(['all', 'best']).default('all'),
+  solver: z.enum(['fet-cl']).default('fet-cl'),
   randomSeed: RandomSeedSchema.optional(),
   autoAssignAnyRoomIfUnconstrained: z.boolean().default(false),
 });
@@ -65,6 +70,19 @@ const CloneProjectSchema = z.object({
   carryOverTeachers: z.boolean().default(true),
   carryOverBaseRules: z.boolean().default(true),
 });
+
+function deriveVariantSeed(
+  baseSeed: z.infer<typeof RandomSeedSchema> | undefined,
+  variantIndex: number
+): z.infer<typeof RandomSeedSchema> | undefined {
+  if (!baseSeed) return undefined;
+  if (variantIndex === 0) return baseSeed;
+  return {
+    ...baseSeed,
+    s10: baseSeed.s10 + variantIndex * 97,
+    s20: baseSeed.s20 + variantIndex * 131,
+  };
+}
 
 // List all projects in Neon DB
 projectsRouter.get(
@@ -510,6 +528,42 @@ projectsRouter.get(
   })
 );
 
+const DiagnoseBodySchema = z.object({
+  jobId: z.string().uuid().optional(),
+});
+
+// Automated infeasibility diagnosis (constraint conflict clustering & relaxation candidates)
+projectsRouter.post(
+  '/api/projects/:projectId/diagnose',
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const body = parseBody(DiagnoseBodySchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const snap = await loadProjectSnapshot(project.id);
+    if (!snap) return res.status(404).json({ error: 'Project not found' });
+
+    const jobQuery = body.jobId
+      ? await pool.query<{ result: any }>(
+          `SELECT result FROM timetable_jobs WHERE id = $1 AND project_id = $2`,
+          [body.jobId, project.id]
+        )
+      : await pool.query<{ result: any }>(
+          `SELECT result FROM timetable_jobs WHERE project_id = $1 AND status IN ('TIMEOUT', 'FAILED') ORDER BY updated_at DESC LIMIT 1`,
+          [project.id]
+        );
+
+    const rawUnplaced = jobQuery.rows[0]?.result?.unplacedActivityIds;
+    const unplacedActivityIds = Array.isArray(rawUnplaced)
+      ? rawUnplaced.filter((id: unknown): id is number => typeof id === 'number')
+      : [];
+
+    return res.json(diagnoseProjectInfeasibility(snap, { unplacedActivityIds }));
+  })
+);
+
 // Generate Single or Multiple timetable variants directly from Neon DB state
 projectsRouter.post(
   '/api/projects/:projectId/generate',
@@ -538,16 +592,7 @@ projectsRouter.post(
     const jobIds: string[] = [];
     for (let i = 0; i < parsed.data.variants; i++) {
       const jobId = randomUUID();
-      const seed =
-        parsed.data.randomSeed && i === 0
-          ? parsed.data.randomSeed
-          : parsed.data.randomSeed
-            ? {
-                ...parsed.data.randomSeed,
-                s10: parsed.data.randomSeed.s10 + i * 97,
-                s20: parsed.data.randomSeed.s20 + i * 131,
-              }
-            : undefined;
+      const seed = deriveVariantSeed(parsed.data.randomSeed, i);
 
       await enqueueJob({
         jobId,
@@ -559,6 +604,8 @@ projectsRouter.post(
       jobIds.push(jobId);
     }
 
+    const adapter = getSolverAdapter(parsed.data.solver);
+
     return res.status(202).json({
       projectId: project.id,
       slug: project.slug,
@@ -566,6 +613,8 @@ projectsRouter.post(
       jobId: jobIds[0],
       jobIds,
       variants: jobIds.length,
+      selectionMode: parsed.data.selectionMode,
+      solver: adapter.describeCapabilities(),
       timeLimitSeconds: parsed.data.timeLimitSeconds,
     });
   })
@@ -601,6 +650,94 @@ projectsRouter.get(
         updatedAt: r.updated_at,
       })),
     });
+  })
+);
+
+// Compare completed portfolio variants side-by-side by Timetable Quality Index
+projectsRouter.get(
+  '/api/projects/:projectId/jobs/compare',
+  asyncHandler(async (req, res) => {
+    const project = await resolveProject(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const requestedIdsRaw = typeof req.query.ids === 'string' ? req.query.ids : '';
+    const requestedIds = requestedIdsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))
+      .slice(0, 10);
+
+    const jobsRes =
+      requestedIds.length > 0
+        ? await pool.query(
+            `SELECT id, soft_conflict_weight, is_locked, created_at
+             FROM timetable_jobs
+             WHERE project_id = $1 AND status = 'DONE' AND id = ANY($2::uuid[])
+             ORDER BY created_at DESC`,
+            [project.id, requestedIds]
+          )
+        : await pool.query(
+            `SELECT id, soft_conflict_weight, is_locked, created_at
+             FROM timetable_jobs
+             WHERE project_id = $1 AND status = 'DONE'
+             ORDER BY created_at DESC
+             LIMIT 5`,
+            [project.id]
+          );
+
+    if (jobsRes.rows.length === 0) {
+      return res.json({
+        projectId: project.id,
+        recommendedJobId: null,
+        count: 0,
+        variants: [],
+      });
+    }
+
+    const jobIds = jobsRes.rows.map((r) => r.id);
+    const [allocRes, daysRes, hoursRes, roomsRes, teachersRes, setsRes] = await Promise.all([
+      pool.query(
+        `SELECT job_id, day_name, hour_name, room_name, teachers, students, duration
+         FROM timetable_allocations WHERE job_id = ANY($1::uuid[])`,
+        [jobIds]
+      ),
+      pool.query(`SELECT name FROM project_days WHERE project_id = $1 ORDER BY sort_order`, [project.id]),
+      pool.query(`SELECT name FROM project_hours WHERE project_id = $1 ORDER BY sort_order`, [project.id]),
+      pool.query(`SELECT name FROM rooms WHERE project_id = $1`, [project.id]),
+      pool.query(`SELECT name FROM teachers WHERE project_id = $1`, [project.id]),
+      pool.query(`SELECT name FROM student_sets WHERE project_id = $1`, [project.id]),
+    ]);
+
+    const allocsByJob = new Map<string, any[]>();
+    for (const r of allocRes.rows) {
+      const list = allocsByJob.get(r.job_id) ?? [];
+      list.push({
+        day: r.day_name,
+        hour: r.hour_name,
+        room: r.room_name,
+        teachers: Array.isArray(r.teachers) ? r.teachers : [],
+        students: Array.isArray(r.students) ? r.students : [],
+        duration: Number(r.duration ?? 1),
+      });
+      allocsByJob.set(r.job_id, list);
+    }
+
+    const comparison = compareProjectVariants({
+      variants: jobsRes.rows.map((j) => ({
+        jobId: j.id,
+        softConflictWeight: j.soft_conflict_weight !== null ? Number(j.soft_conflict_weight) : null,
+        isLocked: Boolean(j.is_locked),
+        createdAt: j.created_at,
+        allocations: allocsByJob.get(j.id) ?? [],
+      })),
+      days: daysRes.rows.map((d) => d.name),
+      hours: hoursRes.rows.map((h) => h.name),
+      roomCount: roomsRes.rows.length,
+      teachers: teachersRes.rows.map((t) => t.name),
+      studentSets: setsRes.rows.map((s) => s.name),
+    });
+
+    return res.json({ projectId: project.id, ...comparison });
   })
 );
 

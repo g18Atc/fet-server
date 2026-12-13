@@ -10,10 +10,12 @@ import {
   asyncHandler,
   buildQueryFilters,
   parseBody,
+  parseOptionalPagination,
   parseUuidParam,
   registerProjectDeleteRoute,
   requireProject,
   withTransaction,
+  runPaginatedQuery,
 } from './utils';
 
 function rejectInvalidConstraintPayload(
@@ -256,7 +258,10 @@ constraintsRouter.get(
       categoryFilter = cat;
     }
 
-    const { whereSql, params } = buildQueryFilters('project_id', project.id, [
+    const pagination = parseOptionalPagination(req, res);
+    if (!pagination) return;
+
+    const { whereSql: baseWhereSql, params: baseParams } = buildQueryFilters('project_id', project.id, [
       { column: 'category', value: categoryFilter },
       { column: 'constraint_type', value: req.query.type ? String(req.query.type) : undefined },
       {
@@ -265,14 +270,25 @@ constraintsRouter.get(
       },
     ]);
 
-    const { rows } = await pool.query(
-      `SELECT * FROM constraints WHERE ${whereSql} ORDER BY category ASC, constraint_type ASC, created_at ASC`,
-      params
-    );
+    const params = [...baseParams];
+    let whereSql = baseWhereSql;
+    if (pagination.search) {
+      params.push(`%${pagination.search}%`);
+      whereSql = `${baseWhereSql} AND (constraint_type ILIKE $${params.length} OR comments ILIKE $${params.length})`;
+    }
+
+    const { rows, total, paginationField } = await runPaginatedQuery({
+      table: 'constraints',
+      whereSql,
+      params,
+      orderBy: 'category ASC, constraint_type ASC, created_at ASC',
+      pagination,
+    });
 
     return res.json({
       projectId: project.id,
-      count: rows.length,
+      count: total,
+      ...paginationField,
       constraints: rows.map((c) => mapConstraintRow(c, true)),
     });
   })

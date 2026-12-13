@@ -79,6 +79,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /metrics:
+    get:
+      tags: [Health & Catalog]
+      operationId: getPrometheusMetrics
+      summary: Prometheus Operational & Solver Metrics
+      responses:
+        "200":
+          description: Prometheus exposition text payload
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /api/fet/catalog:
     get:
       tags: [Health & Catalog]
@@ -564,6 +577,40 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/projects/{projectId}/diagnose:
+    post:
+      tags: [Projects]
+      operationId: diagnoseProjectInfeasibility
+      summary: Automated Infeasibility Diagnosis and Relaxation Ranking
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                jobId:
+                  type: string
+                  format: uuid
+                unplacedActivityIds:
+                  type: array
+                  items: { type: integer }
+      responses:
+        "200":
+          description: Conflict clusters and prioritized constraint relaxation candidates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosisReportDTO"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/projects/{projectId}/generate:
     post:
       tags: [Projects]
@@ -586,8 +633,16 @@ paths:
                 variants:
                   type: integer
                   minimum: 1
-                  maximum: 3
+                  maximum: 10
                   default: 1
+                selectionMode:
+                  type: string
+                  enum: [all, best]
+                  default: all
+                solver:
+                  type: string
+                  enum: [fet-cl]
+                  default: fet-cl
                 autoAssignAnyRoomIfUnconstrained:
                   type: boolean
                   default: false
@@ -597,6 +652,8 @@ paths:
             example:
               timeLimitSeconds: 60
               variants: 1
+              selectionMode: all
+              solver: fet-cl
               autoAssignAnyRoomIfUnconstrained: false
       responses:
         "202":
@@ -632,6 +689,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectJobsResponse"
+
+  /api/projects/{projectId}/jobs/compare:
+    get:
+      tags: [Projects]
+      operationId: compareProjectJobVariants
+      summary: Compare Completed Portfolio Variants Side-by-Side by Timetable Quality Index
+      parameters:
+        - $ref: "#/components/parameters/ProjectIdParam"
+        - name: ids
+          in: query
+          required: false
+          description: Optional comma-separated list of DONE job UUIDs to compare (max 10)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Ranked portfolio comparison report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortfolioCompareResponse"
+        "400":
+          description: Invalid job ID filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Project not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/projects/{projectId}/timetable/latest:
     get:
@@ -1642,6 +1732,9 @@ paths:
           in: query
           schema:
             type: boolean
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Constraints list
@@ -2054,6 +2147,9 @@ paths:
           in: query
           schema:
             type: string
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Filtered allocation rows from PostgreSQL
@@ -3499,3 +3595,62 @@ components:
           items: { type: string, format: uuid }
         active: { type: boolean }
         weightPercentage: { type: number, minimum: 0, maximum: 100 }
+    DiagnosisReportDTO:
+      type: object
+      required:
+        - projectId
+        - feasibleEstimate
+        - diagnosticsSummary
+        - hardBlockers
+        - warnings
+        - bottleneckActivityIds
+        - conflictClusters
+        - relaxationCandidates
+        - remediationSteps
+      properties:
+        projectId: { type: string, format: uuid }
+        feasibleEstimate: { type: boolean }
+        diagnosticsSummary:
+          $ref: "#/components/schemas/GenericObject"
+        hardBlockers:
+          type: array
+          items: { $ref: "#/components/schemas/DiagnosticIssueDTO" }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/DiagnosticIssueDTO" }
+        bottleneckActivityIds:
+          type: array
+          items: { type: integer }
+        conflictClusters:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        relaxationCandidates:
+          type: array
+          items: { $ref: "#/components/schemas/GenericObject" }
+        remediationSteps:
+          type: array
+          items: { type: string }
+
+    PortfolioCompareResponse:
+      type: object
+      required: [projectId, comparedCount, recommendedJobId, variants]
+      properties:
+        projectId: { type: string, format: uuid }
+        comparedCount: { type: integer }
+        recommendedJobId: { type: string, format: uuid, nullable: true }
+        variants:
+          type: array
+          items:
+            type: object
+            required: [jobId, status, qualityIndex, utilizationPercent, equityScore, totalGaps, averageGap, isLocked, createdAt]
+            properties:
+              jobId: { type: string, format: uuid }
+              status: { type: string }
+              qualityIndex: { type: integer }
+              softConflictWeight: { type: number, nullable: true }
+              utilizationPercent: { type: number }
+              equityScore: { type: number }
+              totalGaps: { type: integer }
+              averageGap: { type: number }
+              isLocked: { type: boolean }
+              createdAt: { type: string, format: date-time }
