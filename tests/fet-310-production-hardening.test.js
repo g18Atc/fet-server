@@ -22,6 +22,7 @@ const {
   createRequestLoggerMiddleware,
   extractCorrelationIds,
 } = require('../dist/config/logger');
+const { slugify } = require('../dist/services/projectService');
 const { app } = require('../dist/server');
 
 function sendHttpRequest(port, requestPath, headers = {}) {
@@ -75,6 +76,19 @@ test('FET-310 pins FET 7.14.0 SHA-256 and supports mirrored fallback URLs', asyn
     `https://mirror-one.example.org/fet/${archiveName}`,
     `https://mirror-two.example.net/fet/${archiveName}`,
   ]);
+
+  const prevMirrorUrls = process.env.FET_MIRROR_URLS;
+  process.env.FET_MIRROR_URLS = 'https://mirror.example.com///';
+  try {
+    const flatMappedUrls = ['fet-7.14.0-bin.tar.xz', 'fet-7.13.0-bin.tar.xz'].flatMap(
+      (name) => candidateUrls(name)
+    );
+    assert.ok(flatMappedUrls.includes('https://mirror.example.com/fet-7.14.0-bin.tar.xz'));
+    assert.ok(flatMappedUrls.includes('https://mirror.example.com/fet-7.13.0-bin.tar.xz'));
+  } finally {
+    if (prevMirrorUrls === undefined) delete process.env.FET_MIRROR_URLS;
+    else process.env.FET_MIRROR_URLS = prevMirrorUrls;
+  }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fet-sha-'));
   const sampleFile = path.join(tmpDir, archiveName);
@@ -262,4 +276,9 @@ test('FET-310 decouples src/api.ts and src/workerProcess.ts and reports processR
     if (prevRole === undefined) delete process.env.PROCESS_ROLE;
     else process.env.PROCESS_ROLE = prevRole;
   }
+});
+
+test('slugify trims leading/trailing hyphens linearly and falls back on empty slugs', () => {
+  assert.equal(slugify('---Hello   World---'), 'hello-world');
+  assert.match(slugify('---'), /^project-[0-9a-f]{8}$/);
 });

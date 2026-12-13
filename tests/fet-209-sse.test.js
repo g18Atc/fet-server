@@ -127,6 +127,27 @@ test('parseVerboseProgressLine and tracker handle fragmented stdout chunks', () 
   );
   assert.equal(parseVerboseProgressLine('Highest stage: 68').stage, 68);
   assert.equal(parseVerboseProgressLine('WARNING: Time exceeded').level, 'warn');
+  assert.deepEqual(parseVerboseProgressLine('Time:\t  12.5s'), {
+    level: 'info',
+    elapsedSeconds: 12.5,
+  });
+  assert.deepEqual(parseVerboseProgressLine('12\ts elapsed'), {
+    level: 'info',
+    elapsedSeconds: 12,
+  });
+  assert.deepEqual(parseVerboseProgressLine('placed   42/100'), {
+    level: 'info',
+    placedActivities: 42,
+    totalActivities: 100,
+  });
+  assert.deepEqual(parseVerboseProgressLine('At\tstage   12'), {
+    level: 'info',
+    stage: 12,
+  });
+  assert.deepEqual(parseVerboseProgressLine('5\tactivities placed'), {
+    level: 'info',
+    placedActivities: 5,
+  });
 
   const tracker = createSolverProgressTracker({
     jobId: 'job-test-1',

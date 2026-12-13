@@ -81,11 +81,31 @@ export function isTerminalJobStatus(status: string): boolean {
   return TERMINAL_JOB_STATUSES.has(status.toUpperCase());
 }
 
+function normalizeWhitespace(value: string): string {
+  let out = '';
+  let inSpace = true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    const isWs =
+      code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+    if (isWs) {
+      if (!inSpace) {
+        out += ' ';
+        inSpace = true;
+      }
+    } else {
+      out += value[i];
+      inSpace = false;
+    }
+  }
+  return out.endsWith(' ') ? out.slice(0, -1) : out;
+}
+
 /**
  * Parses a single line of `fet-cl --verbose=true` stdout/stderr for progress metrics.
  */
 export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
-  const line = rawLine.trim();
+  const line = normalizeWhitespace(rawLine);
   const result: ParsedProgressLine = { level: 'info' };
 
   const lower = line.toLowerCase();
@@ -97,32 +117,35 @@ export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
 
   // Elapsed seconds patterns: "At time 12 s", "Time: 12.5s", "Elapsed: 4 s", "12 s elapsed"
   const timeMatch =
-    line.match(/(?:at\s+time|time|elapsed)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:s|sec|seconds)\b/i) ??
-    line.match(/([0-9]+(?:\.[0-9]+)?)\s*(?:s|sec|seconds)\s+elapsed\b/i);
+    line.match(/\b(?:at time|time|elapsed)(?: ?[:=] ?| )(\d{1,12}(?:\.\d{1,6})?) ?(?:seconds|sec|s)\b/i) ??
+    line.match(/\b(\d{1,12}(?:\.\d{1,6})?) ?(?:seconds|sec|s) elapsed\b/i);
   if (timeMatch) {
     result.elapsedSeconds = Number(timeMatch[1]);
   }
 
   // Placed / total patterns: "Placed 42 of 100 activities", "placed 42/100"
   const ratioMatch = line.match(
-    /(?:placed(?:\s+activities)?|max(?:imum)?\s+placed(?:\s+activities)?)\s*[:=]?\s*(\d+)\s*(?:\/|of)\s*(\d+)/i
+    /\b(?:max(?:imum)? placed(?: activities)?|placed(?: activities)?)(?: ?[:=] ?| )(\d{1,12})(?: ?\/ ?| of )(\d{1,12})\b/i
   );
   if (ratioMatch) {
     result.placedActivities = Number(ratioMatch[1]);
     result.totalActivities = Number(ratioMatch[2]);
   } else {
     const placedMatch =
-      line.match(/(?:max(?:imum)?\s+placed\s+activities|placed\s+activities|activities\s+placed)\s*[:=]?\s*(\d+)/i) ??
-      line.match(/\bplaced\s+(\d+)\s+activit/i) ??
-      line.match(/\b(\d+)\s+activities?\s+placed\b/i);
+      line.match(
+        /\b(?:max(?:imum)? placed activities|placed activities|activities placed)(?: ?[:=] ?| )(\d{1,12})\b/i
+      ) ??
+      line.match(/\bplaced (\d{1,12}) activit/i) ??
+      line.match(/\b(\d{1,12}) activities? placed\b/i);
     if (placedMatch) {
       result.placedActivities = Number(placedMatch[1]);
     }
   }
 
   // Stage patterns: "Stage 12", "Highest stage: 12", "At stage 12", "Max placed activities: 42"
-  const stageMatch =
-    line.match(/(?:highest\s+stage|max(?:imum)?\s+stage|at\s+stage|stage)\s*[:=]?\s*(\d+)/i);
+  const stageMatch = line.match(
+    /\b(?:highest stage|max(?:imum)? stage|at stage|stage)(?: ?[:=] ?| )(\d{1,12})\b/i
+  );
   if (stageMatch) {
     result.stage = Number(stageMatch[1]);
   }
