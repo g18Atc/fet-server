@@ -5,6 +5,13 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Added
+- **Signed Outgoing Project Webhooks (`FET-305`, `src/routes/webhooks.ts`, `src/services/webhookService.ts`, `src/worker/fetWorker.ts`):**
+  - Added `project_webhooks` schema table (`db/schema.sql`, `src/config/db.ts`, `migrations/1700000000004_project_webhooks.js`) and `GET/POST/PATCH/DELETE /api/projects/:projectId/webhooks`.
+  - Enforced strict HTTPS + SSRF host/IP filtering (`validateWebhookUrl`), `HMAC-SHA256` payload signatures (`X-FET-Signature-256`), masked `signingKeyPreview`, and non-blocking BullMQ worker notifications for `job.completed` and `job.failed`.
+- **Branded HTML & Multi-Sheet Excel Timetable Exports (`FET-305`, `src/services/exportService.ts`, `src/server.ts`):**
+  - Added `GET /api/jobs/:jobId/export/html` (`@media print` styling, `groupBy=master|teacher|students|room`, sanitized hex accent colors) and `GET /api/jobs/:jobId/export/xlsx` (4-sheet Excel SpreadsheetML workbook: `Master`, `By Teacher`, `By Students`, `By Room`).
+- **Roadmap Completion (`future.md`, `README.md`, `postman/fet-timetabling-api.postman_collection.json`, `docs/api-endpoints-documentation.pdf`):**
+  - Synchronized API collections, reference PDF, and roadmap status across FET-204, FET-302, FET-304, and FET-305.
 - **Cookie-Backed RBAC Authentication & Project Access Control (`src/routes/auth.ts`, `src/middleware/auth.ts`, `src/services/authService.ts`):**
   - Added `users`, `sessions`, and `project_memberships` tables in `db/schema.sql` and `src/config/db.ts` (16 tables total).
   - Added `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, and `POST /api/auth/logout` with scrypt password hashing and `httpOnly` `fet.session` cookies.
