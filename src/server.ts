@@ -1807,6 +1807,9 @@ app.get(
     res.setHeader('Content-Type', 'application/vnd.ms-excel; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="timetable-${jobId}.xls"`);
     return res.send(workbookXml);
+  })
+);
+
 const SubstitutionRequestSchema = z
   .object({
     day: z.string().trim().min(1),
