@@ -1,4 +1,4 @@
-import { Queue, Worker, Job } from 'bullmq';
+import { Worker, Job } from 'bullmq';
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';
@@ -6,13 +6,23 @@ import * as path from 'path';
 import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
 import { recordSolveOutcome } from '../config/metrics';
-import { logInfo, logWarn } from '../config/logger';
+import { createChildLogger, logError } from '../config/logger';
 import { resolveWorkerConcurrency } from './workerConfig';
+import {
+  FET_QUEUE_NAME,
+  fetQueue,
+  resolveFetEnginePaths,
+  type FetJobData,
+  type FetJobResult,
+  type RandomSeedConfig,
+} from './queue';
 
-export { resolveWorkerConcurrency };
+export { FET_QUEUE_NAME, fetQueue, resolveFetEnginePaths, resolveWorkerConcurrency };
+export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
+import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -26,21 +36,8 @@ import {
   parseHighestStageSnapshot,
 } from './highestStageParser';
 import { publishJobEvent } from './jobProgressBus';
-import {
-  createSolverProgressTracker,
-  type PartialScheduleSnapshot,
-  type SolverLogEntry,
-  type UnplacedActivityDiagnostic,
-} from './solverProgress';
-import {
-  buildEnrichedTimetable,
-  EnrichedTimetableResult,
-  parseActivitiesXml,
-  ScheduledSlot,
-  SoftConflictsReport,
-} from '../xml/fetParser';
+import { createSolverProgressTracker } from './solverProgress';
 
-export const FET_QUEUE_NAME = 'fet-generation-queue';
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
 
@@ -90,55 +87,6 @@ export function buildFetArgs(
 
   return args;
 }
-
-export interface RandomSeedConfig {
-  s10: number;
-  s11: number;
-  s12: number;
-  s20: number;
-  s21: number;
-  s22: number;
-}
-
-export interface FetJobData {
-  jobId: string;
-  projectId?: string;
-  rawXml: string;
-  timeLimitSeconds?: number;
-  randomSeed?: RandomSeedConfig;
-}
-
-export interface FetJobResult {
-  schedule: ScheduledSlot[];
-  views: EnrichedTimetableResult['views'];
-  summary: EnrichedTimetableResult['summary'];
-  softConflicts: SoftConflictsReport;
-  rawActivitiesXml: string;
-  logs: string;
-  partialSchedule?: PartialScheduleSnapshot | null;
-  unplacedActivityIds?: number[];
-  unplacedActivities?: UnplacedActivityDiagnostic[];
-  highestStage?: number;
-  placedActivities?: number;
-  totalActivities?: number;
-  structuredLogs?: SolverLogEntry[];
-}
-
-export function resolveFetEnginePaths() {
-  const engineRoot = path.resolve(process.cwd(), 'fet-engine');
-  const binaryPath = process.env.FET_CL_PATH || path.join(engineRoot, 'bin', 'fet-cl');
-  const libPath = path.join(engineRoot, 'lib');
-  return { engineRoot, binaryPath, libPath };
-}
-
-export const fetQueue = new Queue<FetJobData, FetJobResult>(FET_QUEUE_NAME, {
-  connection: redis,
-  defaultJobOptions: {
-    attempts: 1,
-    removeOnComplete: { age: 3600, count: 100 },
-    removeOnFail: { age: 86400, count: 200 },
-  },
-});
 
 function appendCappedLog(current: string, chunk: Buffer): string {
   const combined = current + chunk.toString('utf8');
@@ -284,6 +232,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
     FET_QUEUE_NAME,
     async (job: Job<FetJobData, FetJobResult>) => {
       const { jobId, projectId, rawXml, timeLimitSeconds = 45, randomSeed } = job.data;
+      const jobLog = createChildLogger({ jobId, projectId: projectId ?? null });
       const workDir = path.join(os.tmpdir(), 'fet_jobs', jobId);
       const inputFile = path.join(workDir, 'input.fet');
       const outputDir = path.join(workDir, 'out');
@@ -356,18 +305,22 @@ export function startFetWorker(options?: { concurrency?: number }) {
         );
 
         await persistSolvedAllocations(jobId, projectId, enriched.schedule).catch((allocErr) => {
-          logWarn('allocation_persist_failed', { jobId, error: String(allocErr?.message || allocErr) });
+          jobLog.warn(
+            { error: String(allocErr?.message || allocErr) },
+            'allocation_persist_failed'
+          );
         });
 
         const durationSec = (Date.now() - solveStartedAt) / 1000;
         recordSolveOutcome('DONE', durationSec, enriched.summary.softConflictWeight);
-        logInfo('fet_job_completed', {
-          jobId,
-          projectId: projectId ?? null,
-          durationSec,
-          scheduledCount: enriched.schedule.length,
-          softConflictWeight: enriched.summary.softConflictWeight,
-        });
+        jobLog.info(
+          {
+            durationSec,
+            scheduledCount: enriched.schedule.length,
+            softConflictWeight: enriched.summary.softConflictWeight,
+          },
+          'fet_job_completed'
+        );
 
         await publishJobEvent(
           jobId,
@@ -389,7 +342,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
               'Redis cache write'
             );
           } catch (cacheErr: any) {
-            console.warn(`Redis cache write skipped for job ${jobId}:`, cacheErr.message);
+            jobLog.warn({ error: cacheErr.message }, 'redis_cache_write_skipped');
           }
         }
 
@@ -400,7 +353,13 @@ export function startFetWorker(options?: { concurrency?: number }) {
             placedActivities: enriched.schedule.length,
             softConflictWeight: enriched.summary.softConflictWeight,
           }).catch((hookErr: unknown) => {
-            console.warn(`Webhook dispatch skipped for completed job ${jobId}:`, hookErr);
+            jobLog.warn(
+              {
+                event: 'job.completed',
+                error: hookErr instanceof Error ? hookErr.message : String(hookErr),
+              },
+              'webhook_dispatch_skipped'
+            );
           });
         }
 
@@ -412,7 +371,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
         const errorMessage = err?.message || 'Unknown solver error';
         const durationSec = (Date.now() - solveStartedAt) / 1000;
         recordSolveOutcome(status, durationSec);
-        logWarn('fet_job_ended_unsuccessful', { jobId, projectId: projectId ?? null, status, durationSec, error: errorMessage });
+        jobLog.warn({ status, durationSec, error: errorMessage }, 'fet_job_ended_unsuccessful');
         const state = tracker.getState();
 
         if (isTimeout) {
@@ -424,7 +383,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
               recovery = parseHighestStageSnapshot(xml, importedInput, state.highestStage);
             }
           } catch (parseErr: any) {
-            console.warn(`Failed to parse highest-stage snapshot for job ${jobId}:`, parseErr.message);
+            jobLog.warn({ error: parseErr.message }, 'highest_stage_snapshot_parse_failed');
           }
 
           const partialPayload = {
@@ -474,7 +433,13 @@ export function startFetWorker(options?: { concurrency?: number }) {
             status,
             error: errorMessage,
           }).catch((hookErr: unknown) => {
-            console.warn(`Webhook dispatch skipped for failed job ${jobId}:`, hookErr);
+            jobLog.warn(
+              {
+                event: 'job.failed',
+                error: hookErr instanceof Error ? hookErr.message : String(hookErr),
+              },
+              'webhook_dispatch_skipped'
+            );
           });
         }
         throw err;
@@ -496,11 +461,15 @@ export function startFetWorker(options?: { concurrency?: number }) {
   );
 
   worker.on('error', (err) => {
-    console.error('BullMQ worker error:', err);
+    logError('bullmq_worker_error', { error: err.message });
   });
 
   worker.on('failed', (job, err) => {
-    console.error(`FET job ${job?.id ?? 'unknown'} failed:`, err.message);
+    logError('fet_job_failed', {
+      jobId: job?.data?.jobId ?? job?.id ?? null,
+      projectId: job?.data?.projectId ?? null,
+      error: err.message,
+    });
   });
 
   return worker;

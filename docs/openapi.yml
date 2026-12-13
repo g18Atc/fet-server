@@ -55,6 +55,10 @@ paths:
       responses:
         "200":
           description: Service is alive
+          headers:
+            X-Request-Id:
+              description: Request correlation identifier for structured JSON logs
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -65,9 +69,14 @@ paths:
       tags: [Health & Catalog]
       operationId: getHealthReadiness
       summary: Deep Readiness Check
+      description: Verifies PostgreSQL (Neon verify-full TLS), Redis, Queue availability, and fet-cl binary execution. Reports processRole (api, worker, or all).
       responses:
         "200":
           description: PostgreSQL, Redis, and fet-cl are up
+          headers:
+            X-Request-Id:
+              description: Request correlation identifier for structured JSON logs
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -3391,6 +3400,10 @@ components:
         status:
           type: string
           example: ok
+        processRole:
+          type: string
+          enum: [all, api, worker]
+          example: api
         uptimeSec:
           type: integer
         timestamp:

@@ -1,4 +1,5 @@
 import IORedis, { RedisOptions } from 'ioredis';
+import { logError } from './logger';
 
 function stripQuotes(value: string): string {
   return value.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
@@ -72,7 +73,7 @@ export function buildRedisOptions(rawUrl?: string, fallbackToken?: string): Redi
 export const redis = new IORedis(buildRedisOptions());
 
 redis.on('error', (err) => {
-  console.error('Redis connection error:', err.message);
+  logError('redis_connection_error', { error: err.message });
 });
 
 export function isRedisReady(): boolean {

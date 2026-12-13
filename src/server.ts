@@ -8,17 +8,18 @@ import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 import { initDb, pool } from './config/db';
-import { requestLoggerMiddleware } from './config/logger';
+import {
+  extractCorrelationIds,
+  logError,
+  logInfo,
+  logWarn,
+  requestLoggerMiddleware,
+} from './config/logger';
 import { isRedisReady, redis, withTimeout } from './config/redis';
 import { JobIdParamSchema, JobStatusSchema, RandomSeedSchema, TimetablePayloadSchema } from './xml/schema';
 import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
-import {
-  fetQueue,
-  RandomSeedConfig,
-  reconcileOrphanedRunningJobs,
-  startFetWorker,
-} from './worker/fetWorker';
+import { fetQueue, RandomSeedConfig } from './worker/queue';
 import { cancelActiveFetProcess } from './worker/processControl';
 import {
   getLatestJobProgress,
@@ -772,7 +773,7 @@ async function fetchJobRecord(jobId: string) {
         };
       }
     } catch (cacheErr: any) {
-      console.warn(`Redis cache read failed for job ${jobId}:`, cacheErr.message);
+      logWarn('redis_cache_read_failed', { jobId, error: cacheErr.message });
     }
   }
 
@@ -793,7 +794,7 @@ async function fetchJobRecord(jobId: string) {
       redis.set(`timetable:${jobId}`, JSON.stringify(row.result), 'EX', 86400),
       1500,
       'Redis cache backfill'
-    ).catch((err) => console.warn(`Redis cache backfill failed for job ${jobId}:`, err.message));
+    ).catch((err) => logWarn('redis_cache_backfill_failed', { jobId, error: err.message }));
   }
 
   const resultObj =
@@ -1961,7 +1962,7 @@ app.use((req, res) => {
 });
 
 // Centralized error handler
-app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof SyntaxError && 'body' in err) {
     return res.status(400).json({ error: 'Invalid JSON request body' });
   }
@@ -1971,7 +1972,13 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err && err.code === '23505') {
     return res.status(409).json({ error: 'Duplicate resource already exists', detail: err.detail });
   }
-  console.error('Unhandled API error:', err);
+  logError('unhandled_api_error', {
+    requestId: req.requestId,
+    ...extractCorrelationIds(req),
+    method: req.method,
+    path: req.originalUrl || req.url,
+    error: err instanceof Error ? err.message : String(err),
+  });
   return res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -1979,25 +1986,24 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function bootstrap() {
   await initDb();
+  const { reconcileOrphanedRunningJobs, startFetWorker } = await import('./worker/fetWorker');
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ startup recovery');
     const reconciledCount = await reconcileOrphanedRunningJobs();
-    console.log(`Reconciled ${reconciledCount} orphaned RUNNING job(s).`);
+    logInfo('reconciled_orphaned_jobs', { reconciledCount });
   } catch (error: any) {
-    console.warn(
-      `Skipping startup job reconciliation because the queue is unavailable: ${error.message}`
-    );
+    logWarn('startup_reconciliation_skipped', { error: error.message });
   }
   const worker = startFetWorker();
   const server = app.listen(PORT, () => {
-    console.log(`FET API + BullMQ Worker running on port ${PORT}`);
+    logInfo('server_started', { port: PORT, role: process.env.PROCESS_ROLE || 'all' });
   });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`Received ${signal}, shutting down gracefully...`);
+    logInfo('server_shutdown_started', { signal });
 
     server.close(async () => {
       await Promise.allSettled([
@@ -2016,7 +2022,9 @@ async function bootstrap() {
 
 if (require.main === module) {
   bootstrap().catch((err) => {
-    console.error('Startup failed:', err);
+    logError('server_startup_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
     process.exit(1);
   });
 }

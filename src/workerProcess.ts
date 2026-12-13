@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { initDb, pool } from './config/db';
+import { logError, logInfo, logWarn } from './config/logger';
 import { redis, withTimeout } from './config/redis';
 import {
   fetQueue,
@@ -8,36 +9,46 @@ import {
   startFetWorker,
 } from './worker/fetWorker';
 
-async function startWorkerProcess() {
+export async function startWorkerProcess() {
+  if (!process.env.PROCESS_ROLE) {
+    process.env.PROCESS_ROLE = 'worker';
+  }
   await initDb();
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ worker readiness');
     const reconciled = await reconcileOrphanedRunningJobs();
-    console.log(`Worker reconciled ${reconciled} orphaned RUNNING job(s).`);
+    logInfo('worker_reconciled_orphaned_jobs', { reconciledCount: reconciled });
   } catch (err: any) {
-    console.warn(`Worker skipped startup job reconciliation: ${err.message}`);
+    logWarn('worker_reconciliation_skipped', { error: err.message });
   }
 
   const concurrency = resolveWorkerConcurrency();
   const worker = startFetWorker({ concurrency });
-  console.log(`FET BullMQ Worker process running (concurrency=${concurrency})`);
+  logInfo('worker_process_started', {
+    concurrency,
+    role: process.env.PROCESS_ROLE,
+  });
 
   let draining = false;
-  const stopWorker = async (signal: string) => {
+  const shutdown = async (signal: string) => {
     if (draining) return;
     draining = true;
-    console.log(`Worker process received ${signal}, draining jobs...`);
+    logInfo('worker_shutdown_started', { signal });
     await Promise.allSettled([worker.close(), fetQueue.close(), redis.quit(), pool.end()]);
     process.exit(0);
   };
 
-  process.on('SIGINT', () => void stopWorker('SIGINT'));
-  process.on('SIGTERM', () => void stopWorker('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  return { worker, concurrency, shutdown };
 }
 
 if (require.main === module) {
   startWorkerProcess().catch((err) => {
-    console.error('Worker process startup failed:', err);
+    logError('worker_startup_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
     process.exit(1);
   });
 }

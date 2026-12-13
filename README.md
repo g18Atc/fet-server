@@ -14,7 +14,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **Bidirectional `.fet` XML & CSV Interop:** Import existing `.fet` desktop files directly into Neon DB (`POST /api/projects/import-fet`), import/export CSV (`File → Import/Export CSV`), and compile Neon DB state back into downloadable FET 7.14.0 `.fet` XML.
 - **Pre-Solve FET Statistics & Feasibility Diagnostics:** Teacher workload vs. target hours, hierarchical `YEAR -> GROUP -> SUBGROUP` roll-ups, pre-solve blockers (`GET /api/projects/:projectId/diagnostics`), and automated infeasibility conflict/relaxation diagnosis (`POST /api/projects/:projectId/diagnose`).
 - **Async Engine, Multi-Seed Portfolio Search & Post-Solve Tools:** Pluggable `SolverAdapter` with parallel portfolio variants (`variants: 1..10`, `GET /api/projects/:projectId/jobs/compare` with Timetable Quality Index), live SSE solve streaming (`GET /api/jobs/:jobId/stream`), interactive clash-checked move/swap (`validate-move`/`move`), targeted subset re-solve, daily substitutions (`/substitutions`), high-level constraint presets (`/constraints/presets`), transactional bulk mutations (`/activities/bulk`, `/constraints/bulk`), signed HTTPS webhooks (`/webhooks`), signed `.ics` feeds, and printable HTML / multi-sheet Excel (`.xls`) exports (`/export/html`, `/export/xlsx`).
-- **Decoupled Operations, Metrics & Migrations (FET-204):** Separate `start:api` and `start:worker` entrypoints, structured logging, Prometheus `/metrics`, checksum-verified FET installer, multi-stage `Dockerfile`, and versioned `node-pg-migrate` database migrations.
+- **Decoupled Operations, Metrics & Migrations (FET-204 / FET-310):** Separate `start:api` (`dist/api.js`) and `start:worker` (`dist/workerProcess.js`) entrypoints, structured JSON `pino` logging (`requestId`, `jobId`, `projectId`), explicit Neon TLS (`sslmode=verify-full`), Prometheus `/metrics`, SHA-256 pinned FET 7.14.0 installer with mirror fallback, multi-stage `Dockerfile` (`api`, `worker`, `runtime` targets), and versioned `node-pg-migrate` database migrations.
 
 ---
 
@@ -27,6 +27,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 - **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)
 - **Feature Specs (FET-204, FET-301..305):** `docs/fet-*-srs.md` & `docs/fet-*-sdd.md`
 - **FET-204 Ops, Process Split & CI:** [docs/fet-204-srs.md](docs/fet-204-srs.md) & [docs/fet-204-sdd.md](docs/fet-204-sdd.md)
+- **FET-310 Production Docker, Pinned FET, Pino & Neon TLS:** [docs/fet-310-srs.md](docs/fet-310-srs.md) & [docs/fet-310-sdd.md](docs/fet-310-sdd.md)
 - **Future Improvements Roadmap:** [future.md](future.md)
 - **Auth & RBAC Test Credentials:** [docs/AUTH_TEST_CREDENTIALS.md](docs/AUTH_TEST_CREDENTIALS.md)
 - **Database DDL:** [db/schema.sql](db/schema.sql)
@@ -38,7 +39,7 @@ A full-featured REST API and relational Neon PostgreSQL backend reverse-engineer
 
 ### Environment Variables
 ```env
-DATABASE_URL=postgresql://<user>:<password>@<host>.neon.tech/<db>?sslmode=require
+DATABASE_URL=postgresql://<user>:<password>@<host>.neon.tech/<db>?sslmode=verify-full
 REDIS_URL=https://<host>.upstash.io
 REDIS_TOKEN=<upstash-token>
 # Alternatively: REDIS_URL=rediss://default:<token>@<host>.upstash.io:6379
@@ -47,8 +48,25 @@ CORS_ORIGINS=https://fet-frontend.ronaldgossoservices.workers.dev,https://fet-fr
 AUTH_COOKIE_NAME=fet.session
 AUTH_COOKIE_SAMESITE=none
 SESSION_TTL_MS=86400000
+LOG_LEVEL=info
+FET_MIRROR_URLS=
 PORT=3000
 ```
+
+### Multi-Stage Docker Targets (`FET-310`)
+
+```bash
+# Build decoupled HTTP API container
+docker build --target api -t fet-server-api .
+
+# Build independent BullMQ + fet-cl worker container
+docker build --target worker -t fet-server-worker .
+
+# Build combined API + worker container (default target)
+docker build -t fet-server .
+```
+
+The builder stage automatically verifies `fet-7.14.0-bin.tar.xz` against its pinned SHA-256 checksum (`b632e3301113482b0c08b793b0978f1b6b0f3d77fe296bca7725813c904e4935`) and supports optional comma-separated mirror URLs via `--build-arg FET_MIRROR_URLS=...`.
 
 ### Infisical & Render Sync
 

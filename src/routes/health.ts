@@ -6,7 +6,7 @@ import { constants as fsConstants } from 'fs';
 import { pool } from '../config/db';
 import { renderPrometheusMetrics } from '../config/metrics';
 import { redis, withTimeout } from '../config/redis';
-import { fetQueue, resolveFetEnginePaths } from '../worker/fetWorker';
+import { fetQueue, resolveFetEnginePaths } from '../worker/queue';
 
 const execFileAsync = promisify(execFile);
 export const healthRouter = Router();
@@ -81,6 +81,7 @@ async function getQueueCounts() {
 healthRouter.get('/health', (_req: Request, res: Response) => {
   res.status(200).json({
     status: 'ok',
+    processRole: process.env.PROCESS_ROLE || 'all',
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
   });
@@ -104,6 +105,7 @@ healthRouter.get('/health/ready', async (_req: Request, res: Response) => {
 
   res.status(allUp ? 200 : 503).json({
     status: allUp ? 'ready' : 'degraded',
+    processRole: process.env.PROCESS_ROLE || 'all',
     uptimeSec: Math.round(process.uptime()),
     memoryMb: {
       rss: Math.round(mem.rss / 1024 / 1024),
