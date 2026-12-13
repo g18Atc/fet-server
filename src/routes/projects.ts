@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/db';
+import { logError } from '../config/logger';
 import {
   compileProjectToFetXml,
   captureProjectRevision,
@@ -196,7 +197,7 @@ projectsRouter.post(
       try {
         await ensureProjectMembership(client, id, req.user.id, Roles.ADMIN);
       } catch (err: any) {
-        console.error('Failed to seed project membership:', err.message);
+        logError('project_membership_seed_failed', { projectId: id, error: err.message });
       } finally {
         client.release();
       }

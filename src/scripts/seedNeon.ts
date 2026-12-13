@@ -2,6 +2,7 @@ import 'dotenv/config';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { initDb, pool } from '../config/db';
+import { logError, logInfo } from '../config/logger';
 import { ingestFetXmlToDb, ingestPayloadJsonToDb } from '../services/projectService';
 import { TimetablePayloadSchema } from '../xml/schema';
 
@@ -50,30 +51,38 @@ async function ingestSeedTarget([slug, kind, filePath, source, name]: SeedTuple)
 }
 
 async function runSeed() {
-  console.log('Initializing Neon PostgreSQL schema...');
+  logInfo('neon_seed_initializing_schema');
   await initDb();
 
   for (const target of SEED_TARGETS) {
     const res = await ingestSeedTarget(target);
-    console.log(
-      `[OK] ${res.slug} (${res.projectId}) — ${res.stats.activitiesCount} activities, ${res.stats.roomsCount} rooms, ${res.constraintSummary.totalTimeConstraints} time / ${res.constraintSummary.totalSpaceConstraints} space constraints`
-    );
+    logInfo('neon_seed_target_complete', {
+      slug: res.slug,
+      projectId: res.projectId,
+      activitiesCount: res.stats.activitiesCount,
+      roomsCount: res.stats.roomsCount,
+      totalTimeConstraints: res.constraintSummary.totalTimeConstraints,
+      totalSpaceConstraints: res.constraintSummary.totalSpaceConstraints,
+    });
   }
 
-  console.log('\n=== Neon PostgreSQL Row Counts ===');
+  const counts: Record<string, number> = {};
   for (const tbl of NEON_TABLES) {
     const { rows } = await pool.query(`SELECT COUNT(*)::int AS cnt FROM ${tbl}`);
-    console.log(`  ${tbl.padEnd(24)} ${rows[0].cnt}`);
+    counts[tbl] = rows[0].cnt;
   }
+  logInfo('neon_seed_row_counts', { counts });
 }
 
 runSeed()
   .then(async () => {
     await pool.end();
-    console.log('\nNEON_SEED_COMPLETE');
+    logInfo('neon_seed_complete');
   })
   .catch(async (err) => {
-    console.error('NEON_SEED_FAILED:', err);
+    logError('neon_seed_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
     await pool.end().catch(() => {});
     process.exit(1);
   });

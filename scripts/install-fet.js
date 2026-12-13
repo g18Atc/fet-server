@@ -8,7 +8,11 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const BASE_URL = 'https://lalescu.ro/liviu/fet/download/bin/';
-const FALLBACK_ARCHIVE = 'fet-7.14.0-bin.tar.xz';
+const DEFAULT_FET_VERSION = '7.14.0';
+const FALLBACK_ARCHIVE = `fet-${DEFAULT_FET_VERSION}-bin.tar.xz`;
+const PINNED_ARCHIVE_SHA256 = {
+  'fet-7.14.0-bin.tar.xz': 'b632e3301113482b0c08b793b0978f1b6b0f3d77fe296bca7725813c904e4935',
+};
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 
 function isSafeArchiveEntry(entry) {
@@ -105,6 +109,13 @@ async function verifyArchiveSha256(archivePath, expectedSha256) {
   }
 }
 
+function resolveExpectedSha256(archiveName, envSha256 = process.env.FET_ARCHIVE_SHA256) {
+  if (typeof envSha256 === 'string' && envSha256.trim().length > 0) {
+    return envSha256.trim();
+  }
+  return PINNED_ARCHIVE_SHA256[archiveName] || null;
+}
+
 async function validateArchive(archivePath) {
   const stat = await fs.stat(archivePath);
   if (!stat.isFile() || stat.size < XZ_MAGIC.length) {
@@ -122,8 +133,8 @@ async function validateArchive(archivePath) {
     await handle.close();
   }
 
-  const expectedSha256 = process.env.FET_ARCHIVE_SHA256;
-  if (expectedSha256 && expectedSha256.trim().length > 0) {
+  const expectedSha256 = resolveExpectedSha256(path.basename(archivePath));
+  if (expectedSha256) {
     await verifyArchiveSha256(archivePath, expectedSha256);
   }
 
@@ -209,11 +220,20 @@ async function fetchAvailableArchiveName() {
   }
 }
 
-function candidateUrls(archiveName) {
+function candidateUrls(archiveName, mirrorEnv = process.env.FET_MIRROR_URLS) {
+  const customMirrors = String(mirrorEnv || '')
+    .split(',')
+    .map((entry) => entry.trim().replace(/\/+$/, ''))
+    .filter((entry) => entry.length > 0)
+    .map((base) => `${base}/${archiveName}`);
+
   return [
-    `${BASE_URL}${archiveName}`,
-    `${BASE_URL}old/${archiveName}`,
-    `https://www.timetabling.de/download/fet/${archiveName}`,
+    ...new Set([
+      `${BASE_URL}${archiveName}`,
+      `${BASE_URL}old/${archiveName}`,
+      `https://www.timetabling.de/download/fet/${archiveName}`,
+      ...customMirrors,
+    ]),
   ];
 }
 
@@ -340,10 +360,14 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_FET_VERSION,
+  PINNED_ARCHIVE_SHA256,
   archiveNameFromUrl,
+  candidateUrls,
   installFet,
   isInstalled,
   isSafeArchiveEntry,
+  resolveExpectedSha256,
   validateArchiveListing,
   verifyArchiveSha256,
 };

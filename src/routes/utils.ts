@@ -2,9 +2,10 @@ import { NextFunction, Request, RequestHandler, Response, Router } from 'express
 import { PoolClient } from 'pg';
 import { z } from 'zod';
 import { pool } from '../config/db';
+import { logError } from '../config/logger';
 import { isRedisReady, withTimeout } from '../config/redis';
 import { resolveProject } from '../services/projectService';
-import { fetQueue, RandomSeedConfig } from '../worker/fetWorker';
+import { fetQueue, RandomSeedConfig } from '../worker/queue';
 import { JobIdParamSchema } from '../xml/schema';
 
 export class QueueUnavailableError extends Error {
@@ -236,7 +237,13 @@ export async function enqueueJob(params: {
         `UPDATE timetable_jobs SET status = 'FAILED', error = $1, updated_at = NOW() WHERE id = $2`,
         [`Failed to enqueue job: ${err.message || 'Queue error'}`, jobId]
       )
-      .catch((dbErr) => console.error('Failed to mark unqueued job as FAILED:', dbErr));
+      .catch((dbErr) =>
+        logError('job_mark_failed_error', {
+          jobId,
+          projectId: projectId ?? null,
+          error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+        })
+      );
     throw new QueueUnavailableError(`Failed to enqueue job: ${err.message || 'Queue unavailable'}`);
   }
 }
