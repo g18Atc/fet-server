@@ -71,6 +71,19 @@ const CloneProjectSchema = z.object({
   carryOverBaseRules: z.boolean().default(true),
 });
 
+function deriveVariantSeed(
+  baseSeed: z.infer<typeof RandomSeedSchema> | undefined,
+  variantIndex: number
+): z.infer<typeof RandomSeedSchema> | undefined {
+  if (!baseSeed) return undefined;
+  if (variantIndex === 0) return baseSeed;
+  return {
+    ...baseSeed,
+    s10: baseSeed.s10 + variantIndex * 97,
+    s20: baseSeed.s20 + variantIndex * 131,
+  };
+}
+
 // List all projects in Neon DB
 projectsRouter.get(
   '/api/projects',
@@ -579,16 +592,7 @@ projectsRouter.post(
     const jobIds: string[] = [];
     for (let i = 0; i < parsed.data.variants; i++) {
       const jobId = randomUUID();
-      const seed =
-        parsed.data.randomSeed && i === 0
-          ? parsed.data.randomSeed
-          : parsed.data.randomSeed
-            ? {
-                ...parsed.data.randomSeed,
-                s10: parsed.data.randomSeed.s10 + i * 97,
-                s20: parsed.data.randomSeed.s20 + i * 131,
-              }
-            : undefined;
+      const seed = deriveVariantSeed(parsed.data.randomSeed, i);
 
       await enqueueJob({
         jobId,

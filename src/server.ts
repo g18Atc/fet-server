@@ -202,8 +202,10 @@ GET | /api/projects/:projectId/export/csv/:entity | Export teachers|students|sub
 POST | /api/projects/:projectId/import/csv/:entity | Import CSV into subjects|activity-tags|teachers|rooms|students
 GET | /api/projects/:projectId/statistics | FET Statistics (workload, qualification audit, feasibility checks)
 GET | /api/projects/:projectId/diagnostics | Pre-solve feasibility diagnostics (hard blockers & warnings)
+POST | /api/projects/:projectId/diagnose | Automated infeasibility diagnosis with conflict clusters and relaxation candidates
 POST | /api/projects/:projectId/generate | Generate single or multiple timetable variants from Neon DB
 GET | /api/projects/:projectId/jobs | List solver jobs for a project
+GET | /api/projects/:projectId/jobs/compare | Compare completed portfolio variants side-by-side by Timetable Quality Index
 GET | /api/projects/:projectId/timetable/latest | Get latest solved timetable for a project
 GET | /api/projects/:projectId/revisions | List project revision snapshots
 POST | /api/projects/:projectId/revisions/:revId/restore | Restore a project revision atomically
