@@ -214,6 +214,7 @@ CRUD | /api/projects/:projectId/teachers | Manage teachers & qualifiedSubjects
 CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Subgroups
 CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
 CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+GET/POST | /api/projects/:projectId/constraints/presets | List and expand high-level constraint policy presets
 POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
 POST | /api/timetables/generate | Stateless JSON -> .fet XML -> queued solver job
 POST | /api/timetables/import-fet | Stateless .fet XML -> JSON reverse-engineering parser
