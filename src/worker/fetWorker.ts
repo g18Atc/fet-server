@@ -7,6 +7,9 @@ import { isRedisReady, redis, withTimeout } from '../config/redis';
 import { pool } from '../config/db';
 import { recordSolveOutcome } from '../config/metrics';
 import { logInfo, logWarn } from '../config/logger';
+import { resolveWorkerConcurrency } from './workerConfig';
+
+export { resolveWorkerConcurrency };
 import { persistSolvedAllocations } from '../services/projectService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import {
@@ -272,14 +275,6 @@ async function findOutputFiles(outputDir: string): Promise<{
   }
 
   return { activitiesXmlPath, softConflictsPath };
-}
-
-export function resolveWorkerConcurrency(raw = process.env.WORKER_CONCURRENCY): number {
-  const maxCpus = Math.max(1, os.cpus().length);
-  if (!raw || raw.trim() === '') return 1;
-  const parsed = Number.parseInt(raw.trim(), 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return 1;
-  return Math.min(parsed, maxCpus);
 }
 
 export function startFetWorker(options?: { concurrency?: number }) {
