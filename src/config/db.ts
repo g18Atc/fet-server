@@ -292,5 +292,21 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_projects_organization_id ON projects (organization_id);
     CREATE INDEX IF NOT EXISTS idx_organization_members_org ON organization_members (organization_id);
     CREATE INDEX IF NOT EXISTS idx_organization_members_user ON organization_members (user_id);
+
+    CREATE TABLE IF NOT EXISTS project_webhooks (
+      id UUID PRIMARY KEY,
+      project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      signing_key VARCHAR(255) NOT NULL,
+      events JSONB NOT NULL DEFAULT '["job.completed","job.failed"]'::jsonb,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      description TEXT NOT NULL DEFAULT '',
+      last_status_code INT,
+      last_triggered_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_project_webhooks_project ON project_webhooks (project_id, active);
   `);
 }

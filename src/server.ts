@@ -35,6 +35,7 @@ import { fetCatalogRouter } from './routes/fetCatalog';
 import { projectsRouter } from './routes/projects';
 import { entitiesRouter } from './routes/entities';
 import { constraintsRouter } from './routes/constraints';
+import { webhooksRouter } from './routes/webhooks';
 import { authRouter } from './routes/auth';
 import {
   authenticate,
@@ -213,6 +214,7 @@ CRUD | /api/projects/:projectId/teachers | Manage teachers & qualifiedSubjects
 CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Subgroups
 CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
 CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+CRUD | /api/projects/:projectId/webhooks | Manage signed outgoing HTTPS webhooks per project
 POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
 POST | /api/timetables/generate | Stateless JSON -> .fet XML -> queued solver job
 POST | /api/timetables/import-fet | Stateless .fet XML -> JSON reverse-engineering parser
@@ -454,6 +456,7 @@ app.use(fetCatalogRouter);
 app.use(projectsRouter);
 app.use(entitiesRouter);
 app.use(constraintsRouter);
+app.use(webhooksRouter);
 
 async function loadExampleData(entry: ExampleEntry) {
   let jsonPayload: unknown = null;
