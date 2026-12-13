@@ -49,6 +49,7 @@ import {
   loadJobMoveContext,
   validateAllocationMove,
 } from './services/moveService';
+import { recommendSubstitutions } from './services/substitutionService';
 import {
   compileProjectToFetXml,
   ExtraFetConstraint,
@@ -231,6 +232,7 @@ POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
 POST | /api/jobs/:jobId/allocations/:allocationId/validate-move | Validate interactive move across all 6 clash categories
 POST | /api/jobs/:jobId/allocations/:allocationId/move | Commit validated move or swap and invalidate Redis cache
 POST | /api/jobs/:jobId/resolve-subset | Re-solve unlocked activities while keeping locked allocations pinned
+POST | /api/jobs/:jobId/substitutions | Recommend free qualified substitute teachers and replacement rooms
 DELETE | /api/jobs/:jobId | Delete job record and cache
 `
   .trim()
@@ -1755,6 +1757,112 @@ app.post(
       status: 'PENDING',
       pinnedCount,
       unlockedCount,
+    });
+  })
+);
+
+const SubstitutionRequestSchema = z
+  .object({
+    day: z.string().trim().min(1),
+    hour: z.string().trim().min(1).optional(),
+    absentTeacher: z.string().trim().min(1).optional(),
+    unavailableRoom: z.string().trim().min(1).optional(),
+    limit: z.number().int().min(1).max(20).default(5),
+  })
+  .refine((v) => Boolean(v.absentTeacher || v.unavailableRoom), {
+    message: 'Either absentTeacher or unavailableRoom must be provided',
+  });
+
+// 13e. Recommend substitute teachers and replacement rooms for an absent teacher or unavailable room
+app.post(
+  '/api/jobs/:jobId/substitutions',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const body = parseBody(SubstitutionRequestSchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const jobRes = await pool.query<{ id: string; project_id: string | null; status: string }>(
+      `SELECT id, project_id, status FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
+    const job = jobRes.rows[0];
+    if (!job.project_id) {
+      return res.status(400).json({ error: 'Job is not linked to a persisted project' });
+    }
+
+    const [allocRes, teacherRes, roomRes, actRes] = await Promise.all([
+      pool.query(
+        `SELECT id, fet_activity_id, day_name, hour_name, subject_name, teachers, students,
+                activity_tags, room_name, real_rooms, building_name, duration
+         FROM timetable_allocations
+         WHERE job_id = $1
+         ORDER BY day_name ASC, hour_name ASC, fet_activity_id ASC`,
+        [job.id]
+      ),
+      pool.query(
+        `SELECT name, qualified_subjects, target_number_of_hours FROM teachers WHERE project_id = $1`,
+        [job.project_id]
+      ),
+      pool.query(
+        `SELECT name, building_name, capacity, is_virtual FROM rooms WHERE project_id = $1`,
+        [job.project_id]
+      ),
+      pool.query(
+        `SELECT fet_activity_id, number_of_students FROM activities WHERE project_id = $1`,
+        [job.project_id]
+      ),
+    ]);
+
+    const cohortSizeByActivity = new Map<number, number>();
+    for (const a of actRes.rows) {
+      cohortSizeByActivity.set(Number(a.fet_activity_id), Number(a.number_of_students ?? 0));
+    }
+
+    const result = recommendSubstitutions({
+      allocations: allocRes.rows.map((r) => ({
+        id: r.id,
+        fetActivityId: Number(r.fet_activity_id),
+        dayName: r.day_name,
+        hourName: r.hour_name,
+        subjectName: r.subject_name,
+        teachers: Array.isArray(r.teachers) ? r.teachers : [],
+        students: Array.isArray(r.students) ? r.students : [],
+        activityTags: Array.isArray(r.activity_tags) ? r.activity_tags : [],
+        roomName: r.room_name ?? null,
+        realRooms: Array.isArray(r.real_rooms) ? r.real_rooms : [],
+        buildingName: r.building_name ?? '',
+        duration: Number(r.duration ?? 1),
+        numberOfStudents: cohortSizeByActivity.get(Number(r.fet_activity_id)) ?? 0,
+      })),
+      teachers: teacherRes.rows.map((t) => ({
+        name: t.name,
+        qualifiedSubjects: Array.isArray(t.qualified_subjects) ? t.qualified_subjects : [],
+        targetNumberOfHours: Number(t.target_number_of_hours ?? 0),
+      })),
+      rooms: roomRes.rows.map((r) => ({
+        name: r.name,
+        buildingName: r.building_name ?? '',
+        capacity: Number(r.capacity ?? 30),
+        isVirtual: Boolean(r.is_virtual),
+      })),
+      day: body.day,
+      hour: body.hour,
+      absentTeacher: body.absentTeacher,
+      unavailableRoom: body.unavailableRoom,
+      limit: body.limit,
+    });
+
+    return res.json({
+      jobId: job.id,
+      projectId: job.project_id,
+      day: body.day,
+      hour: body.hour ?? null,
+      absentTeacher: body.absentTeacher ?? null,
+      unavailableRoom: body.unavailableRoom ?? null,
+      ...result,
     });
   })
 );
