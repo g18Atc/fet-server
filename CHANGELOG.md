@@ -5,6 +5,13 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Added
+- **Automated Infeasibility Diagnosis (`FET-302`, `src/services/diagnoseService.ts`, `src/routes/projects.ts`):**
+  - Added `POST /api/projects/:projectId/diagnose` combining pre-solve diagnostics with optional failed/timed-out job unplaced activity context to return prioritized `conflictClusters`, `relaxationCandidates`, `bottleneckActivityIds`, and actionable `remediationSteps`.
+- **Expanded Multi-Seed Portfolio Search & Comparison (`FET-302`, `src/services/portfolioService.ts`, `src/routes/projects.ts`):**
+  - Expanded `POST /api/projects/:projectId/generate` to support `variants: 1..10`, `selectionMode` (`all | best`), and `solver` (`fet-cl`), with deterministic seed derivation across variants.
+  - Added `GET /api/projects/:projectId/jobs/compare` comparing completed variants side-by-side by Timetable Quality Index (0–100), soft conflict weight, teacher workload equity, room utilization, and student gaps.
+- **Pluggable `SolverAdapter` & Post-Solve Polisher (`FET-302`, `src/services/solverAdapter.ts`):**
+  - Added `SolverAdapter` interface (`FetClSolverAdapter` default) and `polishScheduleRoomFit()` local-search helper to tighten oversized room placements without introducing clashes.
 - **Cookie-Backed RBAC Authentication & Project Access Control (`src/routes/auth.ts`, `src/middleware/auth.ts`, `src/services/authService.ts`):**
   - Added `users`, `sessions`, and `project_memberships` tables in `db/schema.sql` and `src/config/db.ts` (16 tables total).
   - Added `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/session`, and `POST /api/auth/logout` with scrypt password hashing and `httpOnly` `fet.session` cookies.
