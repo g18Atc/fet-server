@@ -213,7 +213,9 @@ CRUD | /api/projects/:projectId/activity-tags | Manage activity tags
 CRUD | /api/projects/:projectId/teachers | Manage teachers & qualifiedSubjects
 CRUD | /api/projects/:projectId/students | Manage 3-level Years -> Groups -> Subgroups
 CRUD | /api/projects/:projectId/activities | Manage activities & split subactivities
+POST | /api/projects/:projectId/activities/bulk | Transactional bulk create, update, or delete activities
 CRUD | /api/projects/:projectId/constraints | Manage all FET time & space constraints
+POST | /api/projects/:projectId/constraints/bulk | Transactional bulk create, toggle/reweight, or delete constraints
 GET/POST | /api/projects/:projectId/constraints/presets | List and expand high-level constraint policy presets
 POST | /api/timetables/validate | Stateless JSON validation & .fet XML preview
 POST | /api/timetables/generate | Stateless JSON -> .fet XML -> queued solver job
