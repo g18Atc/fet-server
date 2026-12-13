@@ -79,6 +79,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericObject"
 
+  /metrics:
+    get:
+      tags: [Health & Catalog]
+      operationId: getPrometheusMetrics
+      summary: Prometheus Operational & Solver Metrics
+      responses:
+        "200":
+          description: Prometheus exposition text payload
+          content:
+            text/plain:
+              schema:
+                type: string
+
   /api/fet/catalog:
     get:
       tags: [Health & Catalog]
@@ -1615,6 +1628,9 @@ paths:
           in: query
           schema:
             type: boolean
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Constraints list
@@ -2027,6 +2043,9 @@ paths:
           in: query
           schema:
             type: string
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/SearchParam"
       responses:
         "200":
           description: Filtered allocation rows from PostgreSQL
