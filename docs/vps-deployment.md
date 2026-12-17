@@ -3,6 +3,8 @@
 Frontend: `https://group18atc.duckdns.org/fet/`.
 API: `https://group18atc.duckdns.org/fet/api`.
 
+For a first deployment, follow the [ordered PuTTY walkthrough](putty-deployment.md).
+
 This setup reuses the infrastructure in `ode_platform` (`g18Atc/de_solver`):
 its running Caddy container, DuckDNS domain/TLS state, Woodpecker server/agent,
 and SSH deployment credentials. It does not install a second public proxy or CI
@@ -197,6 +199,7 @@ production data. Do not run the dataset seed during migration: it is demo data.
    This starts only local PostgreSQL/Redis, refuses a nonempty destination,
    makes a custom-format source backup, restores transactionally without old
    cloud ownership/privileges, and refuses to proceed with unfinished job rows.
+   The source client uses PostgreSQL's system CA trust store for verified TLS.
    It does not delete the source data or enable automatic deployment.
 5. Compare row counts for users, organizations, projects, memberships,
    timetable_jobs, and timetable_allocations with the frozen source. Check
