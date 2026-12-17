@@ -8,7 +8,7 @@ For a first deployment, follow the [ordered PuTTY walkthrough](putty-deployment.
 This setup reuses the infrastructure in `ode_platform` (`g18Atc/de_solver`):
 its running Caddy container, DuckDNS domain/TLS state, Woodpecker server/agent,
 and SSH deployment credentials. It does not install a second public proxy or CI
-server. FET keeps its own PostgreSQL 17 and BSD-licensed Redis 7.2 containers,
+server. FET keeps its own PostgreSQL 18 and BSD-licensed Redis 7.2 containers,
 volumes, migrations, and backups under Compose project `fet`.
 
 ## 1. Settings reused from ODE
@@ -171,6 +171,23 @@ fall through to the SPA. Back up the frontend directory independently.
 
 ## 4. Migrate existing data once
 
+The source was inspected and reports PostgreSQL 18.7. The stack now uses
+PostgreSQL 18 and a separate `postgres-data-v18` volume mounted at
+`/var/lib/postgresql`. Existing PostgreSQL 17 containers are refused by the
+deployment/restore scripts; preserve their volumes and plan any existing-target
+migration explicitly. Never point a PostgreSQL 18 server at PostgreSQL 17 files.
+
+For an uploaded custom-format backup, no source connection or source CA is needed:
+
+```bash
+# From the new release directory, after freezing the old FET writers:
+bash deploy/restore-backup.sh --source-quiesced /opt/fet/backups/fet.dump
+```
+
+The destination must be empty. Compare restored counts with the accompanying
+manifest, and retain the existing JWT_SECRET. A snapshot taken while the old
+app still accepts writes must be refreshed at final cutover.
+
 Take and retain a source backup before cutover. The repository does not contain
 production data. Do not run the dataset seed during migration: it is demo data.
 
@@ -188,7 +205,7 @@ production data. Do not run the dataset seed during migration: it is demo data.
    `SOURCE_DATABASE_URL=postgresql://...?...sslmode=verify-full` (use a proper
    `&sslmode=verify-full` if the URL already has query parameters). Prefer the
    source database's direct connection endpoint. Do not paste it into shell
-   history. Source PostgreSQL must be <=17 for the supplied pg_dump 17 client;
+   history. Source PostgreSQL must be <=18 for the supplied pg_dump 18 client;
    check `SHOW server_version` and adjust the client/target together if needed.
 4. Run:
 

@@ -168,7 +168,7 @@ fet() {
 }
 fet config --quiet
 fet build api
-docker pull postgres:17-bookworm
+docker pull postgres:18-bookworm
 docker pull redis:7.2-bookworm
 docker pull caddy:2-alpine
 ```
@@ -202,11 +202,11 @@ paste these credentials into chat. Check source access/version:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  postgres:17-bookworm sh -ec \
+  postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SHOW server_version;"'
 ```
 
-The source must be PostgreSQL <=17 for this migration toolchain. Stop if it is
+The source must be PostgreSQL <=18 for this migration toolchain. Stop if it is
 newer or TLS/access fails; do not disable certificate verification. The client
 mounts the VPS CA bundle explicitly, because the PostgreSQL image may not include
 its own system CA store. Keep `sslmode=verify-full`. See
@@ -241,7 +241,7 @@ zero unfinished rows as well:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  postgres:17-bookworm sh -ec \
+  postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT count(*) AS unfinished_jobs FROM timetable_jobs WHERE status IN ('\''PENDING'\'', '\''RUNNING'\'');"'
 ```
 
@@ -252,7 +252,7 @@ completion. Save baseline counts and restore:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  -v /opt/fet/shared/counts.sql:/counts.sql:ro postgres:17-bookworm sh -ec \
+  -v /opt/fet/shared/counts.sql:/counts.sql:ro postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -f /counts.sql' \
   > /opt/fet/shared/source-counts.txt
 cd "$FET_RELEASE"
