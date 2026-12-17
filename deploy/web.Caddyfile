@@ -1,0 +1,47 @@
+# Internal HTTP gateway; ODE's existing Caddy owns public TLS.
+{
+    servers {
+        trusted_proxies static private_ranges
+        trusted_proxies_strict
+    }
+}
+
+:80 {
+    redir /fet /fet/ 308
+
+    @fetApi path /fet/api /fet/api/*
+    handle @fetApi {
+        uri strip_prefix /fet
+        reverse_proxy api:3000 {
+            flush_interval -1
+        }
+    }
+
+    @fetHealth path /fet/health /fet/health/ready
+    handle @fetHealth {
+        uri strip_prefix /fet
+        reverse_proxy api:3000
+    }
+
+    # Missing API or health paths must never return the SPA's index.html.
+    @reserved path /fet/health/* /fet/metrics /fet/metrics/*
+    handle @reserved {
+        respond "Not found" 404
+    }
+
+    handle_path /fet/assets/* {
+        root * /srv/fet/current/assets
+        file_server
+    }
+
+    handle_path /fet/* {
+        root * /srv/fet/current
+        header Cache-Control "no-cache"
+        try_files {path} /index.html
+        file_server
+    }
+
+    handle {
+        respond "Not found" 404
+    }
+}

@@ -3,5 +3,9 @@ dist/
 fet-engine/
 .env
 .env.*
+!deploy/vps.env.example
+!deploy/frontend.env.example
+backups/
+.deploy/
 *.log
 *.tar.xz

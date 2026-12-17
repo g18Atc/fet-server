@@ -1,0 +1,12 @@
+# Join the ingress network shared with ODE's existing Caddy container.
+services:
+  web:
+    networks:
+      backend:
+      proxy:
+        aliases: [fet-web]
+
+networks:
+  proxy:
+    external: true
+    name: ${FET_PROXY_NETWORK:?Set the existing proxy Docker network name}

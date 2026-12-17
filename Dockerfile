@@ -1,5 +1,5 @@
 # Stage 1: Install production-only Node dependencies cleanly
-FROM node:20-bookworm-slim AS deps
+FROM node:24-bookworm-slim AS deps
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
 # Stage 2: Install dev dependencies, verify pinned FET 7.14.0 SHA-256, and compile TypeScript
-FROM node:20-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 ARG FET_VERSION=7.14.0
 ARG FET_ARCHIVE_SHA256=b632e3301113482b0c08b793b0978f1b6b0f3d77fe296bca7725813c904e4935
@@ -36,7 +36,7 @@ COPY examples ./examples
 RUN npm run build
 
 # Stage 3: Shared minimal hardened runtime base (non-root node user + offscreen Qt libs)
-FROM node:20-bookworm-slim AS runtime-base
+FROM node:24-bookworm-slim AS runtime-base
 
 ENV NODE_ENV=production
 ENV QT_QPA_PLATFORM=offscreen
@@ -55,6 +55,8 @@ COPY --from=builder --chown=node:node /app/fet-engine ./fet-engine
 COPY --from=builder --chown=node:node /app/db ./db
 COPY --from=builder --chown=node:node /app/migrations ./migrations
 COPY --from=builder --chown=node:node /app/examples ./examples
+
+RUN install -d -o node -g node -m 0700 /app/run
 
 USER node
 
@@ -75,7 +77,7 @@ FROM runtime-base AS worker
 ENV PROCESS_ROLE=worker
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "const fs=require('fs'); fs.accessSync('/app/fet-engine/bin/fet-cl', fs.constants.X_OK);"
+  CMD node dist/workerHealth.js
 
 CMD ["node", "dist/workerProcess.js"]
 

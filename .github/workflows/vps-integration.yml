@@ -1,0 +1,19 @@
+﻿name: VPS Integration
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main, feat/self-hosted-vps-deployment]
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise self-hosted services and native solver
+        run: bash deploy/integration.sh
