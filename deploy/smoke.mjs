@@ -52,7 +52,7 @@ for (const { jobId } of jobs) {
 
 // Stop real workers, then run a deliberately slow solver in a separate container.
 dc('stop', 'worker');
-const fixture = `${path.resolve('tests/fixtures/waiting-solver.js')}:/tmp/waiting-solver:ro`;
+const fixture = `${path.resolve('deploy/fixtures/waiting-solver.js')}:/tmp/waiting-solver:ro`;
 try {
   dc('run', '-d', '--no-deps', '--name', 'fet-cancel-smoke', '-e', 'FET_CL_PATH=/tmp/waiting-solver', '-v', fixture, 'worker');
   const { jobId } = await request('/api/timetables/generate', { ...payload, timeLimitSeconds: 60 });

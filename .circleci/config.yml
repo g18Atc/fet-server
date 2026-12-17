@@ -1,6 +1,17 @@
 version: 2.1
 
 jobs:
+  vps-integration:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: Verify self-hosted services, solver, SSE and cancellation
+          no_output_timeout: 20m
+          command: bash deploy/integration.sh
+
   build-and-test:
     docker:
       - image: cimg/node:20.18
@@ -112,6 +123,7 @@ workflows:
   ci:
     jobs:
       - build-and-test
+      - vps-integration
       - notify-slack:
           requires:
             - build-and-test

@@ -29,7 +29,7 @@ jobs:
           FET_EDGE_HTTPS_PORT=8443
           COMPOSE_PROFILES=edge
           ENV
-          chmod +x tests/fixtures/waiting-solver.js
+          chmod +x deploy/fixtures/waiting-solver.js
           docker compose --env-file .env.vps config --quiet
       - name: Build and start PostgreSQL, Redis, API, two workers, and Caddy
         run: docker compose --env-file .env.vps up -d --build --wait --wait-timeout 240 --scale worker=2
