@@ -6,6 +6,8 @@ umask 077
 source_env=${2:?Pass a chmod-600 file containing SOURCE_DATABASE_URL}
 root=${VPS_PROJECT_DIR:-/opt/fet}
 env_file=${FET_ENV_FILE:-$root/shared/.env.vps}
+ca_bundle=${FET_SOURCE_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}
+[[ -s $ca_bundle ]] || { echo 'Install ca-certificates on the VPS before migrating' >&2; exit 1; }
 dc() { docker compose --env-file "$env_file" -p fet "$@"; }
 dc config --quiet
 dc up -d --wait postgres redis
@@ -15,7 +17,8 @@ tables=$(dc exec -T postgres psql -U fet -d fet -Atc "SELECT count(*) FROM infor
 mkdir -p "$root/backups"
 dump="$root/backups/source-$(date -u +%Y%m%dT%H%M%SZ).dump"
 # The URL is read inside the temporary client, never passed as a host CLI argument.
-docker run --rm --env-file "$source_env" -e PGSSLROOTCERT=system postgres:17-bookworm sh -ec \
+docker run --rm --env-file "$source_env" \
+  -v "$ca_bundle:/source-ca.pem:ro" -e PGSSLROOTCERT=/source-ca.pem postgres:17-bookworm sh -ec \
   'exec pg_dump --dbname="$SOURCE_DATABASE_URL" --schema=public --format=custom --no-owner --no-privileges' > "$dump"
 [[ -s $dump ]]
 dc exec -T postgres pg_restore --list < "$dump" > /dev/null

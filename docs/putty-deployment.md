@@ -46,7 +46,8 @@ stack. If needed, install only these small terminal utilities:
 
 ```bash
 apt-get update
-apt-get install -y git nano openssl curl
+apt-get install -y git nano openssl curl ca-certificates
+update-ca-certificates
 ```
 
 ## 2. Identify the existing ODE checkout and project
@@ -198,14 +199,18 @@ and replace an existing weaker sslmode instead of adding a duplicate. Do not
 paste these credentials into chat. Check source access/version:
 
 ```bash
-docker run --rm --env-file /root/fet-source.env -e PGSSLROOTCERT=system \
+docker run --rm --env-file /root/fet-source.env \
+  -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
+  -e PGSSLROOTCERT=/source-ca.pem \
   postgres:17-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SHOW server_version;"'
 ```
 
 The source must be PostgreSQL <=17 for this migration toolchain. Stop if it is
 newer or TLS/access fails; do not disable certificate verification. The client
-uses the [PostgreSQL system CA trust option](https://www.postgresql.org/docs/17/libpq-connect.html#LIBPQ-CONNECT-SSLROOTCERT).
+mounts the VPS CA bundle explicitly, because the PostgreSQL image may not include
+its own system CA store. Keep `sslmode=verify-full`. See
+[PostgreSQL certificate settings](https://www.postgresql.org/docs/17/libpq-ssl.html).
 
 Create a count query used to compare the frozen source with the restored copy:
 
@@ -233,7 +238,9 @@ delayed, prioritized, and waiting-children. On the frozen source, this must show
 zero unfinished rows as well:
 
 ```bash
-docker run --rm --env-file /root/fet-source.env -e PGSSLROOTCERT=system \
+docker run --rm --env-file /root/fet-source.env \
+  -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
+  -e PGSSLROOTCERT=/source-ca.pem \
   postgres:17-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT count(*) AS unfinished_jobs FROM timetable_jobs WHERE status IN ('\''PENDING'\'', '\''RUNNING'\'');"'
 ```
@@ -242,7 +249,9 @@ Resolve unfinished jobs before continuing; do not clear the source or fake their
 completion. Save baseline counts and restore:
 
 ```bash
-docker run --rm --env-file /root/fet-source.env -e PGSSLROOTCERT=system \
+docker run --rm --env-file /root/fet-source.env \
+  -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
+  -e PGSSLROOTCERT=/source-ca.pem \
   -v /opt/fet/shared/counts.sql:/counts.sql:ro postgres:17-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -f /counts.sql' \
   > /opt/fet/shared/source-counts.txt
