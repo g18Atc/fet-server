@@ -21,6 +21,8 @@ import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
 import { fetQueue, RandomSeedConfig } from './worker/queue';
 import { cancelActiveFetProcess } from './worker/processControl';
+import { requestWorkerCancellation } from './worker/cancellation';
+import { drainWorker } from './worker/lifecycle';
 import {
   getLatestJobProgress,
   publishJobEvent,
@@ -269,7 +271,7 @@ DELETE | /api/jobs/:jobId | Delete job record and cache
   });
 
 // Root API directory
-app.get('/', (_req, res) => {
+app.get(['/', '/api'], (_req, res) => {
   res.json({
     name: 'fet-timetabling-api',
     version: '2.0.0',
@@ -1079,6 +1081,14 @@ app.post(
 
     const terminated = await cancelActiveFetProcess(jobId);
     if (!terminated) {
+      if (isRedisReady()) {
+        const remoteStatus = await requestWorkerCancellation(jobId);
+        return res.status(remoteStatus === 'RUNNING' ? 202 : 200).json({
+          jobId,
+          status: remoteStatus,
+          cancellationRequested: true,
+        });
+      }
       return res.status(409).json({
         error: 'Job is active but no local fet-cl process is available to cancel',
         status: 'RUNNING',
@@ -2006,12 +2016,7 @@ async function bootstrap() {
     logInfo('server_shutdown_started', { signal });
 
     server.close(async () => {
-      await Promise.allSettled([
-        worker.close(),
-        fetQueue.close(),
-        redis.quit(),
-        pool.end(),
-      ]);
+      await drainWorker(worker, fetQueue, redis, pool);
       process.exit(0);
     });
   };
