@@ -4,29 +4,53 @@ set -eu
 umask 077
 : "${VPS_SSH_KEY:?Set the vps_ssh_key Woodpecker secret}"
 : "${VPS_KNOWN_HOSTS:?Set the verified vps_known_hosts Woodpecker secret}"
-: "${VPS_SSH_USER:?Set the vps_ssh_user Woodpecker secret}"
+VPS_HOST=${VPS_HOST:-161.97.151.84}
+VPS_USER=${VPS_USER:-root}
+VPS_PROJECT_DIR=${VPS_PROJECT_DIR:-/opt/fet}
 : "${CI_COMMIT_SHA:?Missing commit SHA}"
 VPS_SSH_PORT=${VPS_SSH_PORT:-22}
 case "$CI_COMMIT_SHA" in *[!a-f0-9]*|'') exit 1 ;; esac
 [ "${#CI_COMMIT_SHA}" -eq 40 ] || exit 1
-case "$VPS_SSH_USER" in *[!a-zA-Z0-9_-]*|'') exit 1 ;; esac
+case "$VPS_USER" in *[!a-zA-Z0-9_-]*|'') exit 1 ;; esac
+case "$VPS_HOST" in *[!a-zA-Z0-9.-]*|'') exit 1 ;; esac
+case "$VPS_PROJECT_DIR" in /*) ;; *) echo 'VPS_PROJECT_DIR must be absolute' >&2; exit 1 ;; esac
+case "$VPS_PROJECT_DIR" in /|*/../*|*/..|*/./*|*/.|*[!a-zA-Z0-9_./-]*) echo 'Invalid VPS_PROJECT_DIR' >&2; exit 1 ;; esac
 case "$VPS_SSH_PORT" in *[!0-9]*|'') exit 1 ;; esac
-mkdir -p "$HOME/.ssh"
-printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_ed25519"
-printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
-trap 'rm -f "$HOME/.ssh/id_ed25519" /tmp/fet-release.tar.gz' EXIT
-target="$VPS_SSH_USER@161.97.151.84"
-git archive --format=tar.gz --output=/tmp/fet-release.tar.gz "$CI_COMMIT_SHA"
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$target" 'mkdir -p /opt/fet/incoming /opt/fet/releases'
-scp -o BatchMode=yes -o StrictHostKeyChecking=yes -P "$VPS_SSH_PORT" /tmp/fet-release.tar.gz "$target:/opt/fet/incoming/$CI_COMMIT_SHA.tar.gz"
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$target" sh -s -- "$CI_COMMIT_SHA" <<'REMOTE'
+ssh_dir=$(mktemp -d)
+trap 'rm -f "$ssh_dir/key" "$ssh_dir/known_hosts" "$ssh_dir/release.tar.gz"; rmdir "$ssh_dir"' EXIT HUP INT TERM
+# Reuse ODE's CRLF normalization and fail before SSH if PuTTY/Windows pasted a malformed key.
+printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$ssh_dir/key"
+if ! ssh-keygen -y -P '' -f "$ssh_dir/key" >/dev/null 2>&1; then
+  echo 'Invalid vps_ssh_key: paste the complete unencrypted OpenSSH private key with real line breaks, not a PuTTY .ppk file or a public key.' >&2
+  exit 1
+fi
+printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > "$ssh_dir/known_hosts"
+ssh_vps() {
+  ssh -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+    -p "$VPS_SSH_PORT" "$VPS_USER@$VPS_HOST" "$@"
+}
+# Like ODE, never deploy a delayed push once the deployment branch has advanced.
+remote_tip=$(git ls-remote origin refs/heads/develop)
+tip=$(printf '%s\n' "$remote_tip" | cut -f1)
+if [ "$tip" != "$CI_COMMIT_SHA" ]; then
+  echo 'Skipping deployment: develop has moved past this pipeline'
+  exit 0
+fi
+git archive --format=tar.gz --output="$ssh_dir/release.tar.gz" "$CI_COMMIT_SHA"
+ssh_vps "mkdir -p $VPS_PROJECT_DIR/incoming $VPS_PROJECT_DIR/releases"
+scp -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+  -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+  -P "$VPS_SSH_PORT" "$ssh_dir/release.tar.gz" "$VPS_USER@$VPS_HOST:$VPS_PROJECT_DIR/incoming/$CI_COMMIT_SHA.tar.gz"
+ssh_vps sh -s -- "$CI_COMMIT_SHA" "$VPS_PROJECT_DIR" <<'REMOTE'
 set -eu
 revision=$1
-release=/opt/fet/releases/$revision
+VPS_PROJECT_DIR=$2
+export VPS_PROJECT_DIR
+release=$VPS_PROJECT_DIR/releases/$revision
 if [ ! -d "$release" ]; then
-  staging=$(mktemp -d /opt/fet/releases/.incoming-XXXXXX)
-  tar -xzf "/opt/fet/incoming/$revision.tar.gz" -C "$staging"
+  staging=$(mktemp -d "$VPS_PROJECT_DIR/releases/.incoming-XXXXXX")
+  tar -xzf "$VPS_PROJECT_DIR/incoming/$revision.tar.gz" -C "$staging"
   mv -T "$staging" "$release"
 fi
 cd "$release"

@@ -25,8 +25,12 @@ steps:
         from_secret: vps_ssh_key
       VPS_KNOWN_HOSTS:
         from_secret: vps_known_hosts
-      VPS_SSH_USER:
-        from_secret: vps_ssh_user
+      VPS_HOST:
+        from_secret: vps_host
+      VPS_USER:
+        from_secret: vps_user
+      VPS_PROJECT_DIR:
+        from_secret: vps_project_dir
       VPS_SSH_PORT:
         from_secret: vps_ssh_port
     commands:
