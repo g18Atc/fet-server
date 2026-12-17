@@ -1,39 +1,44 @@
 # Self-hosted VPS deployment
 
-Target: `161.97.151.84`, with API base URL
-`https://group18atc.duckdns.org/fet/api`.
+Frontend: `https://group18atc.duckdns.org/fet/`.
+API: `https://group18atc.duckdns.org/fet/api`.
 
-The runtime runs entirely on the VPS: PostgreSQL 17, BSD-licensed Redis 7.2,
-Express API, independent BullMQ/native FET workers, and optionally Caddy for TLS.
-There are no Neon, Upstash, Render, Infisical, paid Redis, or hosted registry
-requirements at runtime. Images and the pinned solver archive are downloaded
-during provisioning/build. Woodpecker builds the app on the VPS over SSH.
-The frontend has its own repository and is not bundled here; point its API base
-URL at the address above. Existing frontend origins remain configurable via CORS.
+This setup reuses the infrastructure in `ode_platform` (`g18Atc/de_solver`):
+its running Caddy container, DuckDNS domain/TLS state, Woodpecker server/agent,
+and SSH deployment credentials. It does not install a second public proxy or CI
+server. FET keeps its own PostgreSQL 17 and BSD-licensed Redis 7.2 containers,
+volumes, migrations, and backups under Compose project `fet`.
 
-## 1. Inspect the VPS and provision prerequisites
+## 1. Settings reused from ODE
 
-Use a Linux **amd64/x86_64** host with Docker Engine, Docker Compose >= 2.24,
-Git, Bash, and `flock` (util-linux). The FET binary is Linux amd64 only.
-Follow the [Docker Engine installation guide](https://docs.docker.com/engine/install/)
-for the VPS distribution. Run `bash deploy/preflight.sh` on the VPS before setup.
-Start with two worker replicas at concurrency 1 on a host with at least two
-available CPUs and sufficient memory for two simultaneous timetable solves;
-reduce `WORKER_REPLICAS` to 1 on a small or shared host. Watch memory during a
-representative large solve before increasing parallelism.
+| Setting | This installation |
+| --- | --- |
+| VPS | `161.97.151.84` |
+| SSH | `root`, port `22` |
+| Application domain | `group18atc.duckdns.org` |
+| Existing CI URL | `https://161.97.151.84` |
+| Shared public ingress | ODE's `caddy` service on ports 80/443 |
+| Existing Caddy environment | Keep `CADDY_DOMAIN`, `CADDY_EMAIL`, and `WOODPECKER_DOMAIN` unchanged |
+| Woodpecker configuration | `.woodpecker.yml`, matching ODE |
+| CI secret names | `vps_ssh_key`, `vps_host`, `vps_user`, `vps_project_dir`, `vps_known_hosts`, `vps_ssh_port` |
+| FET deployment root | `/opt/fet` (different from the ODE checkout) |
+| Shared ingress network | `fet_ingress`; only the FET web gateway joins it |
+| Internal FET upstream | `fet-web:80` |
+| Deployment branch | FET uses `develop`; ODE retains its existing `main` workflow |
 
-The supplied VPS login is `root` on SSH port `22`; set Woodpecker's
-`vps_ssh_user=root` and `vps_ssh_port=22` if using that account. You will run
-the host setup and migration over PuTTY. The SSH deployment user needs Docker
-access and write access to `/opt/fet`.
-Create `/opt/fet/{shared,releases,incoming,backups}` owned by that account,
-with mode 700 on `shared` and `backups`. Do not change existing VPS applications
-or reverse proxy configuration until its current routing has been inspected.
+The ODE files were inspected locally; the live host was not modified. The exact
+ODE checkout path and secret values are not recorded in those files. Use the
+existing checkout in PuTTY and the existing credentials in Woodpecker; do not
+replace the ODE environment, OAuth app, agent secret, TLS volumes, or database.
 
-Check DNS with `getent ahostsv4 group18atc.duckdns.org`; it must resolve to
-`161.97.151.84`. Allow inbound 80/443 for the proxy and the chosen SSH port.
-Never publish PostgreSQL 5432 or Redis 6379: this Compose file keeps both on the
-Docker network. The API is bound to host loopback port 3100 only.
+The VPS already has Docker/Compose and Woodpecker. Run `bash deploy/preflight.sh`
+from the FET release to check Linux amd64, Compose >=2.24, resources, and listeners.
+The pinned FET solver requires amd64. Start with two worker replicas at concurrency
+1 only if CPU/memory headroom remains after ODE and Woodpecker workloads; otherwise
+set `WORKER_REPLICAS=1`. Database/Redis ports stay private. Optional loopback ports
+3100 (API) and 3101 (web gateway) do not compete with ODE's app port 10000.
+
+Prepare the FET source directory using section 5 before copying files below.
 
 ## 2. Configure persistent secrets
 
@@ -52,53 +57,115 @@ BullMQ queues. Do not carry `REDIS_TOKEN` or Upstash variables into the stack.
 Keep these credentials fixed across app releases. Changing a PostgreSQL env
 password alone does not change the password in an initialized data volume.
 
-Set `CORS_ORIGINS` to exact frontend origins. `AUTH_COOKIE_SAMESITE=none`
-supports the existing cross-origin frontends with secure cookies. If the
-frontend is later served at the same origin, `lax` can be used. For cross-origin
-clients that block third-party cookies, use the existing bearer token flow.
+The default `CORS_ORIGINS=https://group18atc.duckdns.org` and
+`AUTH_COOKIE_SAMESITE=lax` support the frontend and API on the same origin.
+For temporary use of the old Cloudflare frontends, add their exact origins to
+CORS and set `AUTH_COOKIE_SAMESITE=none`. Keep frontend API requests credentialed
+or use the existing bearer-token flow.
 
-## 3. Configure HTTPS routing
+## 3. Connect to ODE's existing Caddy
 
-Choose one ingress arrangement, after inspecting the existing listener:
+Leave `COMPOSE_PROFILES` empty. The populated VPS example sets
+`FET_PROXY_NETWORK=fet_ingress`, `FET_FRONTEND_DIR=/opt/fet/frontend`, and the
+public domain. The internal `web` service serves the SPA and forwards only
+`/fet/api...` and known health paths to the API. ODE's Caddy forwards `/fet` and
+`/fet/*` to `fet-web:80` without stripping the prefix. `/ode*`, ODE's root fallback,
+and the imported Woodpecker IP-certificate configuration are preserved.
 
-* **Existing host Caddy:** leave `COMPOSE_PROFILES` empty. Copy the two `@fetApi`
-  and `@fetHealth` handles from `deploy/Caddyfile` into the existing
-  `group18atc.duckdns.org` site block, changing the upstream to
-  `127.0.0.1:3100`. Preserve other applications' handles. Validate the complete
-  configuration and reload the existing Caddy service.
-* **Existing host Nginx:** leave `COMPOSE_PROFILES` empty and add the following
-  location to the existing TLS server block. Preserve its certificate setup.
-* **Existing container proxy:** leave `COMPOSE_PROFILES` empty and set
-  `FET_PROXY_NETWORK` to that proxy's existing Docker network name. The deploy
-  script adds `deploy/compose.proxy.yaml`, connecting only the API to that
-  network under alias `fet-api`. Use `fet-api:3000` as the proxy upstream;
-  `127.0.0.1:3100` cannot reach the host from inside a proxy container. Add the
-  same `/fet` prefix stripping and unbuffered SSE routing to its current config.
-* **This stack owns ports 80/443:** set `COMPOSE_PROFILES=edge`. The supplied
-  Caddy container obtains/renews certificates and stores its state in volumes.
-  Do not enable this while another proxy is bound to those ports.
+From the FET source/release on the VPS:
 
-```nginx
-location ~ ^/fet/(api(?:/.*)?|health(?:/ready)?)$ {
-    rewrite ^/fet/(.*)$ /$1 break;
-    proxy_pass http://127.0.0.1:3100;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header Connection "";
-    proxy_buffering off;
-    proxy_read_timeout 660s;
-    client_max_body_size 10m;
-}
+```bash
+install -d -m 700 /opt/fet/shared
+install -d -m 755 /opt/fet/frontend
+docker network inspect fet_ingress >/dev/null 2>&1 || docker network create fet_ingress
+cp deploy/ode/Caddyfile /opt/fet/shared/ode-Caddyfile
+cp deploy/ode/compose.fet.yaml /opt/fet/shared/ode-compose.fet.yaml
 ```
 
-Only `/fet` is stripped: `/fet/api/projects` becomes `/api/projects`, and
-`/fet/health/ready` becomes `/health/ready`. SSE is unbuffered. `/metrics` stays
-private on loopback/Docker networking. The bare `/fet/api` returns the API
-directory. It describes internal `/api/...` paths; external clients prepend
-`/fet`. Caddy's built-in automatic certificate renewal requires the hostname
-to keep pointing at this VPS; renew the DuckDNS record as needed.
+The supplied `deploy/ode/Caddyfile` is based on the inspected ODE file, adding
+only the FET handler. Compare it with the live version first if you have changed
+ODE routing since that checkout. The overlay mounts this separate file, so ODE's
+tracked Caddyfile remains clean and its existing deploy guard continues to work.
+
+In PuTTY, set `ODE_PROJECT_DIR` to the **existing** ODE checkout (the original
+walkthrough used `/root/apps/de_solver`; confirm the actual path). Run:
+
+```bash
+cd "$ODE_PROJECT_DIR"
+docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
+  -f /opt/fet/shared/ode-compose.fet.yaml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
+  -f /opt/fet/shared/ode-compose.fet.yaml run --rm --no-deps caddy \
+  caddy validate --config /etc/caddy/Caddyfile
+docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
+  -f /opt/fet/shared/ode-compose.fet.yaml up -d --no-deps caddy
+```
+
+Use all three files for later Caddy maintenance; omitting the overlay when
+recreating Caddy would remove FET's route/network. ODE's normal pipeline targets
+only `db app`, so it leaves this shared proxy and the CI services running.
+Do not change ODE's Compose project name or start another copy of its stack.
+Its existing TLS volumes, ACME email, domain, and Woodpecker configuration remain
+in use. No new certificate or OAuth registration is required for `/fet/`.
+The private gateway trusts forwarded headers only from private/loopback peers,
+and the API trusts the two configured proxy hops, preserving client IP and HTTPS
+information. Keep the gateway private as configured; do not expose port 3101 on
+all host interfaces.
+
+For a host-managed proxy instead, route the whole `/fet` prefix to
+`127.0.0.1:3101`, retaining the prefix and disabling SSE buffering. The standalone
+`edge` profile is only for a separate host with no existing public proxy; leave
+`FET_PROXY_NETWORK` empty there.
+
+### Frontend build and publication
+
+The inspected UI is `g18Atc/fet-frontend`, locally under
+`FET-UI/material-tailwind-dashboard-react-main`. It currently mounts
+`BrowserRouter` without a basename, and its custom font preloader writes root
+asset paths. A proxy change alone cannot make that build work under `/fet/`.
+
+`deploy/frontend-prefix.patch` is a ready-to-apply patch for that inspected
+frontend revision. It makes BrowserRouter use Vite's resolved base and makes
+font preloads respect the same base. Apply/check it in the frontend repository
+and commit it through its normal release flow; this backend PR does not modify
+that repository. If its source has moved, adapt the two small changes there.
+
+```bash
+# In the frontend checkout, with the FET backend source at /opt/fet/source:
+git apply --check /opt/fet/source/deploy/frontend-prefix.patch
+git apply /opt/fet/source/deploy/frontend-prefix.patch
+cp /opt/fet/source/deploy/frontend.env.example .env.production.local
+npm ci --ignore-scripts
+npm run build -- --base=/fet/
+# Record the frontend commit after committing the prefix changes:
+frontend_revision=$(git rev-parse HEAD)
+bash /opt/fet/source/deploy/publish-frontend.sh "$PWD/dist" "$frontend_revision"
+```
+
+The build-time values are already filled for this UI's actual API clients:
+
+```dotenv
+VITE_API_BASE_URL=https://group18atc.duckdns.org/fet
+VITE_API_URL=https://group18atc.duckdns.org/fet/api
+VITE_USE_MOCK_API=false
+VITE_AUTH_MODE=api
+```
+
+The general client appends `/api/...` to `VITE_API_BASE_URL`; setting it to
+`.../fet/api` would produce `/fet/api/api/...`. Authentication's explicit
+`VITE_API_URL` includes `/api`. The backend API itself remains at `/fet/api`.
+
+You can build on another machine and copy the resulting dist directory to the
+VPS before running `publish-frontend.sh`. It validates the build prefix, rejects
+root asset references and symlinks, and switches a `current` symlink atomically
+inside `/opt/fet/frontend`. Existing frontend releases remain available for
+rollback. It never alters the ODE app or backend database. API deploys preserve
+the frontend directory. A backend-only first deployment can be healthy before
+UI publication; `/fet/` will not show the real UI until a valid build is published.
+
+The gateway redirects `/fet` to `/fet/`, supports SPA deep links, and returns
+404 for missing JS assets. API responses and reserved operational paths never
+fall through to the SPA. Back up the frontend directory independently.
 
 ## 4. Migrate existing data once
 
@@ -181,16 +248,31 @@ worker to become healthy. It updates `/opt/fet/current` only after success.
 There is a maintenance window during the drain/migration/start sequence; this
 single-VPS deployment does not promise zero downtime.
 
-Activate the repository in Woodpecker. It discovers `.woodpecker.yaml`.
+Reuse the Woodpecker server at `https://161.97.151.84`. Its ODE setup defaults
+`WOODPECKER_REPO_OWNERS` to `g18Atc`, which excludes this backend's owner.
+In the existing ODE `.env`, set `WOODPECKER_REPO_OWNERS=g18Atc,ronaldgosso`.
+From the existing ODE checkout, recreate only `woodpecker-server` with all three
+Compose files, outside a running workflow:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
+  -f /opt/fet/shared/ode-compose.fet.yaml up -d --no-deps woodpecker-server
+```
+
+Activate `ronaldgosso/fet-server`, keep the default `.woodpecker.yml` path, and
+set its workflow limit to 1. The existing ODE agent already runs one workflow
+at a time; reuse it rather than creating another Docker agent.
 Configure these repository secrets, restricted to **push** events on trusted
 `develop` commits (never grant deployment secrets to pull requests):
 
 | Secret | Value |
 | --- | --- |
-| `vps_ssh_key` | Dedicated private deployment key; install its public key on the VPS |
+| `vps_ssh_key` | Reuse the existing ODE CI OpenSSH private key, already authorized for root |
 | `vps_known_hosts` | Verified OpenSSH known_hosts entry for the VPS (include `[161.97.151.84]:PORT` for nonstandard ports) |
-| `vps_ssh_user` | Deployment SSH username |
-| `vps_ssh_port` | SSH port, normally `22` |
+| `vps_host` | `161.97.151.84` (same as ODE) |
+| `vps_user` | `root` (same as ODE) |
+| `vps_project_dir` | `/opt/fet` (**different from ODE**, points to the FET release root) |
+| `vps_ssh_port` | `22` (same as ODE) |
 
 Verify the SSH host fingerprint through the VPS console or an already trusted
 connection before saving known_hosts. The pipeline enforces host-key checking;
@@ -198,7 +280,10 @@ it does not trust a fresh ssh-keyscan result. Database/Redis/JWT secrets stay
 in the VPS environment file and are not uploaded by CI.
 
 PR events run tests only. A push/merge to `develop` runs tests, copies exactly
-that commit via SSH/SCP, and invokes the VPS deployment script. Adding the
+that commit via SSH/SCP, and invokes the VPS deployment script. Like ODE, a
+delayed pipeline skips deployment if its branch has already advanced. CRLF
+private keys are normalized and validated before SSH; PuTTY `.ppk` files must
+be exported to OpenSSH format for CI. Adding the
 repository alone does not deploy. CI needs outbound SSH access to the VPS.
 No Docker socket or privileged Woodpecker plugin is needed in the agent.
 CircleCI's `vps-integration` machine job verifies the real container stack on a
@@ -211,9 +296,10 @@ Actions was disabled in this repository when this change was prepared.
 ```bash
 cd /opt/fet/current
 docker compose --env-file /opt/fet/shared/.env.vps -p fet ps
+curl --fail https://group18atc.duckdns.org/fet/
 curl --fail https://group18atc.duckdns.org/fet/api
 curl --fail https://group18atc.duckdns.org/fet/health/ready
-docker compose --env-file /opt/fet/shared/.env.vps -p fet logs --tail=100 api worker
+docker compose --env-file /opt/fet/shared/.env.vps -p fet logs --tail=100 api worker web
 ```
 
 Verify sign-in, an existing project/result, a small real solve, live SSE progress,
@@ -257,7 +343,8 @@ Retain the previous release/image until the new release has been verified.
 
 `npm test` checks application behavior and worker resource shutdown ordering.
 The container integration job builds the pinned native solver and exercises
-fresh database migrations, Caddy routing, authentication, two real FET workers,
+fresh database migrations, frontend prefix/deep-link/asset routing, Caddy
+configuration, authentication, two real FET workers,
 SSE over Redis, cross-container cancellation, and restart persistence. Its
 `deploy/smoke.mjs` deliberately writes/promotes a test user and creates jobs;
 run it only against a disposable stack with `FET_SMOKE_ALLOW_WRITE=yes`.

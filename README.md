@@ -1,6 +1,7 @@
 # FET Timetabling API Platform (`fet-timetabling-api` v2.0.0)
 
 **VPS API URL (deployment target):** https://group18atc.duckdns.org/fet/api
+**VPS frontend URL (deployment target):** https://group18atc.duckdns.org/fet/
 
 For the self-hosted PostgreSQL, Redis, API, workers, HTTPS routing, data migration,
 and Woodpecker deployment procedure, see [VPS deployment](docs/vps-deployment.md).

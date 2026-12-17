@@ -9,5 +9,5 @@ command -v git > /dev/null
 echo "Architecture: $(uname -m); available CPUs: $(nproc)"
 free -h
 df -h /opt
-echo 'Existing listeners (check 80/443 before enabling the edge profile):'
-ss -ltn | awk 'NR == 1 || $4 ~ /:(80|443|3100)$/'
+echo 'Existing listeners (ODE owns 80/443; FET uses loopback 3100/3101):'
+ss -ltn | awk 'NR == 1 || $4 ~ /:(80|443|3100|3101)$/'
