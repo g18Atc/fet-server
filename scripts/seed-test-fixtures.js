@@ -5,8 +5,10 @@ const { randomUUID, randomBytes, scryptSync } = require('node:crypto');
 const assert = require('node:assert/strict');
 
 const url = new URL(process.env.DATABASE_URL || '');
-if (!['127.0.0.1', 'localhost'].includes(url.hostname) ||
-    !/^\/fet_test_seed(?:_verify)?$/.test(url.pathname)) {
+const disposableLocal = ['127.0.0.1', 'localhost'].includes(url.hostname) && /^\/fet_test_seed(?:_verify)?$/.test(url.pathname);
+const explicitVpsSeed = process.argv.includes('--initialize-vps-test-db') &&
+  ['postgres', '127.0.0.1', 'localhost'].includes(url.hostname) && url.pathname === '/fet';
+if (!disposableLocal && !explicitVpsSeed) {
   throw new Error('Use a disposable localhost database named fet_test_seed or fet_test_seed_verify');
 }
 const { pool, initDb } = require('../dist/config/db');
@@ -51,8 +53,10 @@ async function verify() {
     assert.ok(parsed.activities.length > 0);
     stats.push({ slug: project.slug, activities: parsed.activities.length, rooms: parsed.rooms.length });
   }
-  for (const table of ['sessions', 'timetable_jobs', 'timetable_allocations', 'project_webhooks']) {
-    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, 0);
+  if (!explicitVpsSeed) {
+    for (const table of ['sessions', 'timetable_jobs', 'timetable_allocations', 'project_webhooks']) {
+      assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, 0);
+    }
   }
   console.log(JSON.stringify({ verifiedAccounts: users, projects: stats }));
 }
@@ -61,8 +65,12 @@ async function verify() {
   try {
     if (process.argv.includes('--verify')) return await verify();
     await initDb();
+    if (explicitVpsSeed && (await pool.query('SELECT count(*)::int AS n FROM users')).rows[0].n > 0) {
+      return await verify(); // An already seeded database is checked, never reset.
+    }
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM users')).rows[0].n, 0, 'Users table must be empty');
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM projects')).rows[0].n, 0, 'Projects table must be empty');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM organizations')).rows[0].n, 0, 'Organizations table must be empty');
     const organizationId = randomUUID();
     await pool.query('INSERT INTO organizations(id,slug,name) VALUES($1,$2,$3)', [organizationId, 'fet-test-institution', 'FET Test Institution']);
     const users = [];

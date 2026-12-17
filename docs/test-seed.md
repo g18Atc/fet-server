@@ -1,5 +1,32 @@
 # Minimal FET test seed
 
+## Create and seed directly on the VPS
+
+From a checkout containing this script, run:
+
+```bash
+bash deploy/bootstrap-test-vps.sh --start
+```
+
+This creates missing FET settings with random PostgreSQL/Redis/JWT secrets,
+reuses an existing configured FET PostgreSQL container or starts the FET
+PostgreSQL/Redis services, builds the app image, applies migrations, seeds and
+verifies the four accounts/projects, and starts the API, workers and gateway.
+Existing nonempty settings are kept. Omit `--start` to initialize only.
+
+No Neon URL, dump upload, or source credentials are needed. The script operates
+on Compose project `fet`; it does not select ODE's database. It refuses to guess
+passwords when a FET PostgreSQL container exists but its configuration is missing.
+An already seeded database is verified instead of being reset; other populated
+databases are refused. The public ODE Caddy route and frontend publication remain
+the steps described in the deployment guide.
+
+The local-only generator guard can be expanded explicitly for this bootstrap
+with `--initialize-vps-test-db`, which permits only database `fet` on host
+`postgres`, `localhost`, or `127.0.0.1`. It still refuses arbitrary remote hosts.
+
+## Prepared SQL file
+
 The generated upload is `backups/fet-test-seed/fet-test-seed.sql`. It is a plain
 SQL schema-and-data dump built locally from the project schema and bundled
 examples. It contains no live Neon records or database connection credentials.
