@@ -37,6 +37,7 @@ import {
 } from './highestStageParser';
 import { publishJobEvent } from './jobProgressBus';
 import { createSolverProgressTracker } from './solverProgress';
+import { cancellationKey } from './cancellation';
 
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
@@ -120,6 +121,21 @@ function runFetBinary(
 
     let logs = '';
     const active = trackActiveFetProcess(jobId, child);
+    let checkingCancellation = false;
+    const checkCancellation = async () => {
+      if (checkingCancellation || !isRedisReady()) return;
+      checkingCancellation = true;
+      try {
+        const requested = await withTimeout(redis.get(cancellationKey(jobId)), 1500, 'Read cancellation');
+        if (requested) active.terminate(new FetJobCancelledError(jobId));
+      } catch {
+        // Retry on the next tick if Redis temporarily disconnects.
+      } finally {
+        checkingCancellation = false;
+      }
+    };
+    const cancellationTimer = setInterval(() => void checkCancellation(), 500);
+    void checkCancellation();
     const watchdog = setTimeout(() => {
       active.terminate(new FetJobTimeoutError(`fet-cl timed out after ${timeoutMs / 1000}s`));
     }, timeoutMs);
@@ -131,6 +147,7 @@ function runFetBinary(
       : null;
 
     const clearTimers = () => {
+      clearInterval(cancellationTimer);
       clearTimeout(watchdog);
       if (progressTimer) clearInterval(progressTimer);
     };
@@ -449,6 +466,9 @@ export function startFetWorker(options?: { concurrency?: number }) {
           await fs.rm(workDir, { recursive: true, force: true });
         } finally {
           markFetJobFinished(jobId);
+          if (isRedisReady()) {
+            await withTimeout(redis.del(cancellationKey(jobId)), 1500, 'Clear cancellation').catch(() => {});
+          }
         }
       }
     },

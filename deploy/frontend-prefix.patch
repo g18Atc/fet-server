@@ -1,0 +1,35 @@
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -23,7 +23,7 @@
+   <React.StrictMode>
+     <ErrorBoundary>
+       <ThemeProvider>
+-        <BrowserRouter>
++        <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || "/"}>
+           <Provider client={appQueryClient}>
+             <AuthProvider>
+               <App />
+--- a/vite.config.js
++++ b/vite.config.js
+@@ -8,8 +8,12 @@
+   /^assets\/(?:dm-sans|bricolage-grotesque)-latin-wght-normal-[A-Za-z0-9_-]+\.woff2$/;
+ 
+ function preloadPrimaryFonts() {
++  let publicBase = '/';
+   return {
+     name: 'preload-primary-fonts',
++    configResolved(config) {
++      publicBase = config.base;
++    },
+     transformIndexHtml: {
+       order: 'post',
+       handler(_html, ctx) {
+@@ -23,7 +27,7 @@
+             rel: 'preload',
+             as: 'font',
+             type: 'font/woff2',
+-            href: `/${fileName}`,
++            href: `${publicBase}${fileName}`,
+             crossorigin: '',
+           },
+           injectTo: 'head',

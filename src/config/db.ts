@@ -73,6 +73,17 @@ export async function initDb() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS users (
+      id UUID PRIMARY KEY,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(32) NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN', 'SCHEDULER', 'VIEWER', 'STUDENT')),
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS project_revisions (
       id UUID PRIMARY KEY,
       project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -274,16 +285,7 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_allocations_activity_tags_gin
       ON timetable_allocations USING GIN (activity_tags jsonb_path_ops);
 
-    CREATE TABLE IF NOT EXISTS users (
-      id UUID PRIMARY KEY,
-      email VARCHAR(255) UNIQUE NOT NULL,
-      name VARCHAR(255) NOT NULL,
-      password_hash VARCHAR(255) NOT NULL,
-      role VARCHAR(32) NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN', 'SCHEDULER', 'VIEWER', 'STUDENT')),
-      is_active BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
+    
 
     CREATE TABLE IF NOT EXISTS sessions (
       id UUID PRIMARY KEY,

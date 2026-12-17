@@ -1,0 +1,160 @@
+name: fet
+
+x-app: &app
+  image: fet-server:${FET_IMAGE_TAG:-local}
+  build:
+    context: .
+    target: runtime
+  init: true
+  restart: unless-stopped
+  environment: &app-env
+    NODE_ENV: production
+    DATABASE_URL: postgresql://fet:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/fet?sslmode=disable
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+    JWT_SECRET: ${JWT_SECRET:?Set a persistent JWT_SECRET}
+    AUTH_COOKIE_NAME: fet.session
+    AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+    CORS_ORIGINS: ${CORS_ORIGINS:-https://group18atc.duckdns.org}
+    # ODE's TLS Caddy -> private web gateway -> API.
+    TRUST_PROXY_HOPS: '2'
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+  networks: [backend]
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fet
+      POSTGRES_USER: fet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U fet -d fet']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    # BSD-licensed Redis, with no hosted service, subscription, or request quota.
+    image: redis:7.2-bookworm
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      - sh
+      - -ec
+      - 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --appendfsync everysec --maxmemory-policy noeviction'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  migrate:
+    <<: *app
+    restart: 'no'
+    command: [npm, run, migrate:up]
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *app
+    command: [node, dist/api.js]
+    environment:
+      <<: *app-env
+      PROCESS_ROLE: api
+    ports:
+      - '127.0.0.1:${FET_HTTP_PORT:-3100}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+
+  worker:
+    <<: *app
+    command: [node, dist/workerProcess.js]
+    environment:
+      <<: *app-env
+      PROCESS_ROLE: worker
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Jobs allow 600s + watchdog overhead; keep DB/Redis alive during drain.
+    stop_grace_period: 11m
+    healthcheck:
+      test: [CMD, node, dist/workerHealth.js]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${FET_WEB_PORT:-3101}:80'
+    volumes:
+      - ./deploy/web.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${FET_FRONTEND_DIR:-/opt/fet/frontend}:/srv/fet:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -T, '4', -O, /dev/null, 'http://127.0.0.1/fet/health/ready']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks: [backend]
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [edge]
+    restart: unless-stopped
+    environment:
+      FET_SITE_ADDRESS: ${FET_SITE_ADDRESS:-group18atc.duckdns.org}
+    ports:
+      - '${FET_EDGE_HTTP_PORT:-80}:80'
+      - '${FET_EDGE_HTTPS_PORT:-443}:443'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    networks: [backend]
+
+networks:
+  backend:
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:

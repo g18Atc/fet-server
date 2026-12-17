@@ -1,0 +1,23 @@
+# Based on ode_platform/Caddyfile. Mounted through compose.fet.yaml so its
+# tracked Caddyfile and existing deploy script do not need local edits.
+{
+    email {$CADDY_EMAIL}
+    default_sni 161.97.151.84
+}
+
+{$CADDY_DOMAIN} {
+    @fet path /fet /fet/*
+    handle @fet {
+        reverse_proxy fet-web:80 {
+            flush_interval -1
+        }
+    }
+
+    handle_path /ode* {
+        reverse_proxy app:10000
+    }
+    reverse_proxy app:10000
+}
+
+# Preserve the existing Woodpecker HTTPS/IP-certificate configuration.
+import /etc/caddy/conf.d/*.caddy

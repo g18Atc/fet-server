@@ -109,9 +109,9 @@ test('FET-310 pins FET 7.14.0 SHA-256 and supports mirrored fallback URLs', asyn
 
 test('FET-310 multi-stage Dockerfile enforces pinned checksum, non-root node user, and split targets', () => {
   const dockerfile = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
-  assert.match(dockerfile, /FROM\s+node:20-bookworm-slim\s+AS\s+deps/);
-  assert.match(dockerfile, /FROM\s+node:20-bookworm-slim\s+AS\s+builder/);
-  assert.match(dockerfile, /FROM\s+node:20-bookworm-slim\s+AS\s+runtime-base/);
+  assert.match(dockerfile, /FROM\s+node:24-bookworm-slim\s+AS\s+deps/);
+  assert.match(dockerfile, /FROM\s+node:24-bookworm-slim\s+AS\s+builder/);
+  assert.match(dockerfile, /FROM\s+node:24-bookworm-slim\s+AS\s+runtime-base/);
   assert.match(dockerfile, /FROM\s+runtime-base\s+AS\s+api/);
   assert.match(dockerfile, /FROM\s+runtime-base\s+AS\s+worker/);
   assert.match(dockerfile, /FROM\s+runtime-base\s+AS\s+runtime/);

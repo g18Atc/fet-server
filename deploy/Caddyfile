@@ -1,0 +1,6 @@
+# Standalone alternative only; production reuses ODE's TLS proxy.
+{$FET_SITE_ADDRESS:group18atc.duckdns.org} {
+    reverse_proxy web:80 {
+        flush_interval -1
+    }
+}

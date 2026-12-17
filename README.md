@@ -1,8 +1,13 @@
 # FET Timetabling API Platform (`fet-timetabling-api` v2.0.0)
 
-**Production Server URL (Render):** https://fet-server-3ke1.onrender.com
+**VPS API URL (deployment target):** https://group18atc.duckdns.org/fet/api
+**VPS frontend URL (deployment target):** https://group18atc.duckdns.org/fet/
 
-A full-featured REST API and relational Neon PostgreSQL backend reverse-engineered from **FET (Free Timetabling Software) v7.14.0**, powered by the native headless `fet-cl` engine, BullMQ, and Upstash Redis.
+For the self-hosted PostgreSQL, Redis, API, workers, HTTPS routing, data migration,
+and Woodpecker deployment procedure, see [VPS deployment](docs/vps-deployment.md).
+The former Render/Neon/Upstash instructions below remain available for legacy setups.
+
+A REST API and relational PostgreSQL backend reverse-engineered from **FET (Free Timetabling Software) v7.14.0**, powered by the native headless `fet-cl` engine, BullMQ, and Redis. The VPS stack hosts its own database and queue.
 
 ---
 

@@ -8,4 +8,6 @@ fet-engine/
 *.tar.xz
 tests/
 docs/
+.deploy/
+backups/
 postman/
