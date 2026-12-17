@@ -36,6 +36,19 @@ async function until(fn, label, timeout = 90_000) {
 
 assert.equal((await request('/api')).name, 'fet-timetabling-api');
 assert.equal((await request('/health/ready')).status, 'ready');
+const redirect = await fetch(base, { redirect: 'manual' });
+assert.equal(redirect.status, 308);
+assert.equal(new URL(redirect.headers.get('location'), base).pathname, '/fet/');
+for (const endpoint of ['/', '/workspace/projects/test', '/auth/sign-in']) {
+  const page = await fetch(`${base}${endpoint}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /FET frontend smoke/);
+}
+assert.equal((await fetch(`${base}/assets/smoke.js`)).status, 200);
+assert.equal((await fetch(`${base}/assets/missing.js`)).status, 404);
+const missingApi = await fetch(`${base}/api/missing`);
+assert.ok(missingApi.status >= 400);
+assert.doesNotMatch(await missingApi.text(), /FET frontend smoke/);
 assert.equal(dc('ps', '-q', 'worker').split('\n').length, 2);
 const email = 'vps-smoke@example.invalid';
 const password = randomBytes(24).toString('hex');
@@ -89,4 +102,4 @@ await until(async () => {
 assert.equal((await request(`/api/jobs/${jobs[0].jobId}`)).status, 'DONE');
 const counts = dc('exec', '-T', 'redis', 'redis-cli', 'DBSIZE');
 assert.ok(Number(counts) > 0, 'Redis persisted queue/cache state');
-console.log('VPS smoke passed: routing, auth, two workers, real FET solves, SSE, remote cancellation, restart persistence.');
+console.log('VPS smoke passed: frontend prefix/deep links/assets, API routing, auth, two workers, real FET solves, SSE, remote cancellation, restart persistence.');

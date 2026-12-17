@@ -1,11 +1,10 @@
-# Optional overlay for an existing Caddy/Nginx container's Docker network.
-# deploy.sh enables it when FET_PROXY_NETWORK is configured in shared/.env.vps.
+# Join the ingress network shared with ODE's existing Caddy container.
 services:
-  api:
+  web:
     networks:
       backend:
       proxy:
-        aliases: [fet-api]
+        aliases: [fet-web]
 
 networks:
   proxy:

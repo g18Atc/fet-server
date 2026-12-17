@@ -1,0 +1,14 @@
+# Apply with ODE's two existing Compose files, from the original ODE checkout.
+# Use all three files for subsequent Caddy maintenance.
+services:
+  caddy:
+    volumes:
+      - /opt/fet/shared/ode-Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      default:
+      fet_ingress:
+
+networks:
+  fet_ingress:
+    external: true
+    name: fet_ingress

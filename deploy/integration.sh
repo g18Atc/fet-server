@@ -9,7 +9,11 @@ umask 077
   printf 'REDIS_PASSWORD=%s\n' "$(openssl rand -hex 32)"
   printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
   printf '%s\n' 'FET_SITE_ADDRESS=:80' 'FET_EDGE_HTTP_PORT=8080' 'FET_EDGE_HTTPS_PORT=8443' 'COMPOSE_PROFILES=edge'
+  printf 'FET_FRONTEND_DIR=%s/.deploy/frontend\n' "$PWD"
 } > .env.vps
+mkdir -p .deploy/frontend/current/assets
+printf '%s\n' '<!doctype html><html><body>FET frontend smoke</body></html>' > .deploy/frontend/current/index.html
+printf '%s\n' 'console.log("FET asset smoke");' > .deploy/frontend/current/assets/smoke.js
 dc() { docker compose --env-file .env.vps -p fet "$@"; }
 cleanup() {
   result=$?
@@ -23,6 +27,7 @@ chmod +x deploy/fixtures/waiting-solver.js
 dc config --quiet
 dc up -d --build --wait --wait-timeout 240 --scale worker=2
 dc exec -T caddy caddy validate --config /etc/caddy/Caddyfile
+dc exec -T web caddy validate --config /etc/caddy/Caddyfile
 # Run Node through Docker so the host only needs Docker/Compose/Git/Bash.
 docker run --rm --network host -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock \

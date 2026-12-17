@@ -1,22 +1,6 @@
-# Enable the edge profile only when this stack owns ports 80/443.
-# For a host-managed Caddy, copy the handles below into its existing domain block
-# and set the upstream to 127.0.0.1:3100 instead of api:3000.
+# Standalone alternative only; production reuses ODE's TLS proxy.
 {$FET_SITE_ADDRESS:group18atc.duckdns.org} {
-    @fetApi path /fet/api /fet/api/*
-    handle @fetApi {
-        uri strip_prefix /fet
-        reverse_proxy {$FET_PROXY_UPSTREAM:api:3000} {
-            flush_interval -1
-        }
-    }
-
-    @fetHealth path /fet/health /fet/health/ready
-    handle @fetHealth {
-        uri strip_prefix /fet
-        reverse_proxy {$FET_PROXY_UPSTREAM:api:3000}
-    }
-
-    handle {
-        respond "Not found" 404
+    reverse_proxy web:80 {
+        flush_interval -1
     }
 }

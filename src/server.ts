@@ -85,7 +85,7 @@ import {
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', process.env.TRUST_PROXY_HOPS === '2' ? 2 : 1);
 
 const DEFAULT_CORS_ORIGINS = [
   'http://localhost:3000',

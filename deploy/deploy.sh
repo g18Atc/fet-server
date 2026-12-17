@@ -4,7 +4,8 @@ set -Eeuo pipefail
 umask 077
 revision=${1:?Pass the full Git commit SHA}
 [[ $revision =~ ^[a-f0-9]{40}$ ]] || { echo 'Invalid commit SHA' >&2; exit 1; }
-root=/opt/fet
+root=${VPS_PROJECT_DIR:-/opt/fet}
+root=$(realpath -m -- "$root")
 release="$root/releases/$revision"
 [[ $(pwd -P) == "$release" ]] || { echo "Run from $release" >&2; exit 1; }
 [[ -f "$root/shared/.env.vps" ]] || { echo 'Configure shared/.env.vps first' >&2; exit 1; }
@@ -43,7 +44,7 @@ rollback() {
   if [[ -n $old_release && $old_release != "$release" ]]; then
     echo 'Restoring the previous application release (schema is retained).' >&2
     FET_IMAGE_TAG=$(basename "$old_release") dc_at "$old_release" \
-      up -d --no-deps --wait --wait-timeout 180 --scale "worker=$replicas" api worker || true
+      up -d --no-deps --wait --wait-timeout 180 --scale "worker=$replicas" api worker web || true
     if $edge; then
       FET_IMAGE_TAG=$(basename "$old_release") dc_at "$old_release" \
         up -d --no-deps caddy || true
@@ -58,6 +59,7 @@ dc exec -T postgres pg_dump -U fet -d fet -Fc > "$backup"
 [[ -s $backup ]]
 dc up --no-deps --force-recreate --exit-code-from migrate migrate
 dc up -d --no-deps --wait --wait-timeout 180 --scale "worker=$replicas" api worker
+dc up -d --no-deps --wait --wait-timeout 90 web
 if $edge; then dc up -d --no-deps --wait --wait-timeout 60 caddy; fi
 dc exec -T api node -e "fetch('http://127.0.0.1:3000/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 ln -sfn "$release" "$root/current.next"
