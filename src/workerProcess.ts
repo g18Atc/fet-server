@@ -15,6 +15,9 @@ export async function startWorkerProcess() {
   if (!process.env.PROCESS_ROLE) {
     process.env.PROCESS_ROLE = 'worker';
   }
+  const heartbeatPath = process.env.WORKER_HEARTBEAT_PATH || '/app/run/worker-ready';
+  // A restart must not inherit a recent ready marker from the previous process.
+  await unlink(heartbeatPath).catch(() => {});
   await initDb();
   try {
     await withTimeout(fetQueue.waitUntilReady(), 10_000, 'BullMQ worker readiness');
@@ -27,7 +30,6 @@ export async function startWorkerProcess() {
   const concurrency = resolveWorkerConcurrency();
   const worker = startFetWorker({ concurrency });
   await worker.waitUntilReady();
-  const heartbeatPath = process.env.WORKER_HEARTBEAT_PATH || '/app/run/worker-ready';
   const heartbeat = async () => {
     if (worker.isRunning() && redis.status === 'ready') {
       await writeFile(heartbeatPath, String(Date.now()), { mode: 0o600 });
