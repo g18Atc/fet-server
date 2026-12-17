@@ -2,11 +2,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 assert.equal(process.env.FET_SMOKE_ALLOW_WRITE, 'yes', 'This smoke test writes test users/jobs; use only on disposable stacks');
 const composeArgs = ['compose', '--env-file', '.env.vps', '-p', 'fet'];
-const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+const dockerBinary = existsSync('/usr/bin/docker') ? '/usr/bin/docker' : '/usr/local/bin/docker';
+const docker = (...args) => execFileSync(dockerBinary, args, { encoding: 'utf8' }).trim();
 const dc = (...args) => docker(...composeArgs, ...args);
 const base = process.env.FET_SMOKE_URL || 'http://127.0.0.1:8080/fet';
 let token;
@@ -35,7 +38,7 @@ assert.equal((await request('/api')).name, 'fet-timetabling-api');
 assert.equal((await request('/health/ready')).status, 'ready');
 assert.equal(dc('ps', '-q', 'worker').split('\n').length, 2);
 const email = 'vps-smoke@example.invalid';
-const password = 'CI-disposable-password-8723';
+const password = randomBytes(24).toString('hex');
 await request('/api/auth/register', { email, password, name: 'VPS Smoke' });
 dc('exec', '-T', 'postgres', 'psql', '-U', 'fet', '-d', 'fet', '-c', `UPDATE users SET role = 'ADMIN' WHERE email = '${email}'`);
 token = (await request('/api/auth/login', { email, password })).accessToken;

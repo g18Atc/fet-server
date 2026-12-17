@@ -56,6 +56,8 @@ COPY --from=builder --chown=node:node /app/db ./db
 COPY --from=builder --chown=node:node /app/migrations ./migrations
 COPY --from=builder --chown=node:node /app/examples ./examples
 
+RUN install -d -o node -g node -m 0700 /app/run
+
 USER node
 
 # Target A: Decoupled HTTP API server

@@ -27,10 +27,10 @@ export async function startWorkerProcess() {
   const concurrency = resolveWorkerConcurrency();
   const worker = startFetWorker({ concurrency });
   await worker.waitUntilReady();
-  const heartbeatPath = process.env.WORKER_HEARTBEAT_PATH || '/tmp/fet-worker-ready';
+  const heartbeatPath = process.env.WORKER_HEARTBEAT_PATH || '/app/run/worker-ready';
   const heartbeat = async () => {
     if (worker.isRunning() && redis.status === 'ready') {
-      await writeFile(heartbeatPath, String(Date.now()));
+      await writeFile(heartbeatPath, String(Date.now()), { mode: 0o600 });
     }
   };
   await heartbeat();

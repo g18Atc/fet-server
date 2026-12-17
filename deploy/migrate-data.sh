@@ -15,8 +15,8 @@ mkdir -p /opt/fet/backups
 dump="/opt/fet/backups/source-$(date -u +%Y%m%dT%H%M%SZ).dump"
 # The URL is read inside the temporary client, never passed as a host CLI argument.
 docker run --rm --env-file "$source_env" postgres:17-bookworm sh -ec \
-  'exec pg_dump --dbname="$SOURCE_DATABASE_URL" --format=custom --no-owner --no-privileges' > "$dump"
-test -s "$dump"
+  'exec pg_dump --dbname="$SOURCE_DATABASE_URL" --schema=public --format=custom --no-owner --no-privileges' > "$dump"
+[[ -s $dump ]]
 dc exec -T postgres pg_restore --list < "$dump" > /dev/null
 dc exec -T postgres pg_restore -U fet -d fet --single-transaction --no-owner --no-privileges < "$dump"
 pending=$(dc exec -T postgres psql -U fet -d fet -Atc "SELECT count(*) FROM timetable_jobs WHERE status IN ('PENDING', 'RUNNING')")

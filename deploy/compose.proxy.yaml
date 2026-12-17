@@ -1,0 +1,13 @@
+# Optional overlay for an existing Caddy/Nginx container's Docker network.
+# deploy.sh enables it when FET_PROXY_NETWORK is configured in shared/.env.vps.
+services:
+  api:
+    networks:
+      backend:
+      proxy:
+        aliases: [fet-api]
+
+networks:
+  proxy:
+    external: true
+    name: ${FET_PROXY_NETWORK:?Set the existing proxy Docker network name}

@@ -20,5 +20,15 @@ target="$VPS_SSH_USER@161.97.151.84"
 git archive --format=tar.gz --output=/tmp/fet-release.tar.gz "$CI_COMMIT_SHA"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$target" 'mkdir -p /opt/fet/incoming /opt/fet/releases'
 scp -o BatchMode=yes -o StrictHostKeyChecking=yes -P "$VPS_SSH_PORT" /tmp/fet-release.tar.gz "$target:/opt/fet/incoming/$CI_COMMIT_SHA.tar.gz"
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$target" \
-  "set -eu; test ! -e /opt/fet/releases/$CI_COMMIT_SHA; mkdir /opt/fet/releases/$CI_COMMIT_SHA; tar -xzf /opt/fet/incoming/$CI_COMMIT_SHA.tar.gz -C /opt/fet/releases/$CI_COMMIT_SHA; cd /opt/fet/releases/$CI_COMMIT_SHA; bash deploy/deploy.sh $CI_COMMIT_SHA"
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$target" sh -s -- "$CI_COMMIT_SHA" <<'REMOTE'
+set -eu
+revision=$1
+release=/opt/fet/releases/$revision
+if [ ! -d "$release" ]; then
+  staging=$(mktemp -d /opt/fet/releases/.incoming-XXXXXX)
+  tar -xzf "/opt/fet/incoming/$revision.tar.gz" -C "$staging"
+  mv -T "$staging" "$release"
+fi
+cd "$release"
+exec bash deploy/deploy.sh "$revision"
+REMOTE
