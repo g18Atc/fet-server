@@ -26,7 +26,7 @@ volumes, migrations, and backups under Compose project `fet`.
 | FET deployment root | `/opt/fet` (different from the ODE checkout) |
 | Shared ingress network | `fet_ingress`; only the FET web gateway joins it |
 | Internal FET upstream | `fet-web:80` |
-| Deployment branch | FET uses `develop`; ODE retains its existing `main` workflow |
+| Deployment branch | FET uses `main`; ODE retains its existing `main` workflow |
 
 The ODE files were inspected locally; the live host was not modified. The exact
 ODE checkout path and secret values are not recorded in those files. Use the
@@ -240,7 +240,7 @@ After this PR is merged, prepare the first source release in PuTTY:
 
 ```bash
 install -d -m 700 /opt/fet/shared /opt/fet/releases /opt/fet/incoming /opt/fet/backups
-git clone --branch develop https://github.com/ronaldgosso/fet-server.git /opt/fet/source
+git clone --branch main https://github.com/ronaldgosso/fet-server.git /opt/fet/source
 cd /opt/fet/source
 revision=$(git rev-parse HEAD)
 mkdir -p "/opt/fet/releases/$revision"
@@ -284,7 +284,7 @@ Activate `ronaldgosso/fet-server`, keep the default `.woodpecker.yml` path, and
 set its workflow limit to 1. The existing ODE agent already runs one workflow
 at a time; reuse it rather than creating another Docker agent.
 Configure these repository secrets, restricted to **push** events on trusted
-`develop` commits (never grant deployment secrets to pull requests):
+`main` commits (never grant deployment secrets to pull requests):
 
 | Secret | Value |
 | --- | --- |
@@ -300,7 +300,7 @@ connection before saving known_hosts. The pipeline enforces host-key checking;
 it does not trust a fresh ssh-keyscan result. Database/Redis/JWT secrets stay
 in the VPS environment file and are not uploaded by CI.
 
-PR events run tests only. A push/merge to `develop` runs tests, copies exactly
+PR events run tests only. A push/merge to `main` runs tests, copies exactly
 that commit via SSH/SCP, and invokes the VPS deployment script. Like ODE, a
 delayed pipeline skips deployment if its branch has already advanced. CRLF
 private keys are normalized and validated before SSH; PuTTY `.ppk` files must

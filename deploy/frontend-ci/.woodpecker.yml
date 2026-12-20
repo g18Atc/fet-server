@@ -1,0 +1,39 @@
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+
+steps:
+  - name: verify-and-build
+    image: node:24-bookworm-slim
+    environment:
+      VITE_API_BASE_URL: https://group18atc.duckdns.org/fet
+      VITE_API_URL: https://group18atc.duckdns.org/fet/api
+      VITE_USE_MOCK_API: 'false'
+      VITE_AUTH_MODE: api
+    commands:
+      - npm ci --ignore-scripts
+      - npm test
+      - npm run build -- --base=/fet/
+
+  - name: publish-vps
+    image: alpine:3.23
+    when:
+      - event: push
+        branch: main
+    environment:
+      VPS_SSH_KEY:
+        from_secret: vps_ssh_key
+      VPS_KNOWN_HOSTS:
+        from_secret: vps_known_hosts
+      VPS_HOST:
+        from_secret: vps_host
+      VPS_USER:
+        from_secret: vps_user
+      VPS_PROJECT_DIR:
+        from_secret: vps_project_dir
+      VPS_SSH_PORT:
+        from_secret: vps_ssh_port
+    commands:
+      - apk add --no-cache git openssh-client
+      - sh scripts/ci/send-frontend.sh

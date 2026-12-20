@@ -479,9 +479,10 @@ Copy the complete OpenSSH private key directly into the CI secret field, with
 real line breaks. Do not use a `.pub` file or a PuTTY `.ppk` file. FET's database,
 Redis, and JWT secrets stay in `/opt/fet/shared/.env.vps`.
 
-A subsequent reviewed push/merge to `develop` runs tests and deploys that backend
-commit. PR events run tests only. The workflow does not rebuild the separate
-frontend repository; publish a new frontend build when that repository changes.
+A subsequent reviewed push/merge to `main` runs tests and deploys that backend
+commit. PR events run tests only. The frontend has its own main-branch pipeline.
+Follow [the two-repository CI setup](woodpecker-main-deployment.md) to activate
+both repositories. Promote the deployment changes to `main` before enabling CI.
 ODE keeps its own main-branch deployment workflow and existing agent.
 
 ## 12. Useful commands after deployment

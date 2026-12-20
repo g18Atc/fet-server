@@ -8,6 +8,9 @@
 | Readiness (PostgreSQL, Redis and FET engine) | [Readiness](https://group18atc.duckdns.org/fet/health/ready) |
 | Woodpecker CI | [VPS CI](https://161.97.151.84/) |
 
+For automatic frontend and API releases after merging to `main`, follow the
+[Woodpecker deployment guide](docs/woodpecker-main-deployment.md).
+
 The API is published under `/fet/api`. Internal routes listed below use `/api/...`;
 prepend `/fet` when calling them through the VPS. For example,
 `/api/auth/login` is `https://group18atc.duckdns.org/fet/api/auth/login`.

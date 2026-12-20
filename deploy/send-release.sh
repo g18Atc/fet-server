@@ -1,6 +1,10 @@
 #!/usr/bin/env sh
-# Woodpecker provides these secrets only to the deploy step on develop pushes.
+# Woodpecker provides these secrets only to the deploy step on main pushes.
 set -eu
+[ "${CI_PIPELINE_EVENT:-}" = push ] && [ "${CI_COMMIT_BRANCH:-}" = main ] || {
+  echo 'Deployment requires a push to main' >&2
+  exit 1
+}
 umask 077
 : "${VPS_SSH_KEY:?Set the vps_ssh_key Woodpecker secret}"
 : "${VPS_KNOWN_HOSTS:?Set the verified vps_known_hosts Woodpecker secret}"
@@ -31,10 +35,10 @@ ssh_vps() {
     -p "$VPS_SSH_PORT" "$VPS_USER@$VPS_HOST" "$@"
 }
 # Like ODE, never deploy a delayed push once the deployment branch has advanced.
-remote_tip=$(git ls-remote origin refs/heads/develop)
+remote_tip=$(git ls-remote origin refs/heads/main)
 tip=$(printf '%s\n' "$remote_tip" | cut -f1)
 if [ "$tip" != "$CI_COMMIT_SHA" ]; then
-  echo 'Skipping deployment: develop has moved past this pipeline'
+  echo 'Skipping deployment: main has moved past this pipeline'
   exit 0
 fi
 git archive --format=tar.gz --output="$ssh_dir/release.tar.gz" "$CI_COMMIT_SHA"
