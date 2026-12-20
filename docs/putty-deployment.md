@@ -355,8 +355,10 @@ before production. For a first manual build of an unpatched checkout:
 git switch -c deploy/fet-vps-prefix
 git apply --check /opt/fet/source/deploy/frontend-prefix.patch
 git apply /opt/fet/source/deploy/frontend-prefix.patch
-git diff -- src/main.tsx vite.config.js
-git add src/main.tsx vite.config.js
+git apply --check /opt/fet/source/deploy/frontend-logo-prefix.patch
+git apply /opt/fet/source/deploy/frontend-logo-prefix.patch
+git diff -- src/main.tsx vite.config.js src/pages/Login.tsx src/pages/Register.tsx
+git add src/main.tsx vite.config.js src/pages/Login.tsx src/pages/Register.tsx
 git commit -m 'fix(deploy): support the /fet frontend base path'
 ```
 
@@ -370,7 +372,7 @@ normal PR process rather than losing it on the next checkout update.
 cp /opt/fet/source/deploy/frontend.env.example .env.production.local
 docker run --rm -v "$PWD:/workspace" -w /workspace node:24-bookworm-slim \
   sh -ec 'npm ci --ignore-scripts && npm run build -- --base=/fet/'
-FRONTEND_REVISION=$(git rev-parse HEAD)
+FRONTEND_REVISION=$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)
 bash /opt/fet/source/deploy/publish-frontend.sh "$PWD/dist" "$FRONTEND_REVISION"
 ```
 
@@ -379,6 +381,41 @@ contains `VITE_API_BASE_URL=https://group18atc.duckdns.org/fet` and
 `VITE_API_URL=https://group18atc.duckdns.org/fet/api`. Do not add another `/api`
 to the general base: that client appends it itself. The publisher checks the
 asset prefix and atomically switches the frontend release.
+
+### Repair logos in an already published frontend
+
+The login and registration logos must respect Vite's `/fet/` base path. If
+the browser requests `/college-logo.webp` and gets 404, update the backend
+checkout to include `deploy/frontend-logo-prefix.patch`, then run this block.
+It preserves existing frontend changes and stops if the patch cannot apply.
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/fet/frontend-source
+  patch_file=/opt/fet/source/deploy/frontend-logo-prefix.patch
+  if git apply --check "$patch_file"; then
+    git apply "$patch_file"
+  elif git apply --reverse --check "$patch_file"; then
+    echo 'Logo patch already applied'
+  else
+    echo 'Frontend source differs; inspect the logo paths before rebuilding' >&2
+    exit 1
+  fi
+  docker run --rm -v "$PWD:/workspace" -w /workspace node:24-bookworm-slim \
+    sh -ec 'npm ci --ignore-scripts && npm run build -- --base=/fet/'
+  FRONTEND_REVISION=$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)
+  bash /opt/fet/source/deploy/publish-frontend.sh "$PWD/dist" "$FRONTEND_REVISION"
+)
+curl --fail -I https://group18atc.duckdns.org/fet/college-logo.webp
+```
+
+Then hard-refresh the browser and sign in again. A 401 from session/refresh
+while signed out is expected; project requests require authentication. If
+401 responses continue after a successful login, inspect the Network tab's
+full request URL (it must start with `/fet/api/`) and whether the login
+response sets a cookie and subsequent requests send it. Do not share cookie
+or token values.
 
 ## 10. Verify through the browser
 
