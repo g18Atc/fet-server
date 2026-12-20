@@ -12,6 +12,9 @@ steps:
       REDIS_URL: redis://127.0.0.1:6379
       JWT_SECRET: ci-only-not-a-deployment-secret
     commands:
+      # The installer acceptance test creates and extracts a .tar.xz fixture.
+      - apt-get update
+      - apt-get install -y --no-install-recommends xz-utils
       - npm ci --ignore-scripts
       - npm test
 
