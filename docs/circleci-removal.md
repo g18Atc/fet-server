@@ -30,11 +30,20 @@ listed there:
    `ci/woodpecker/pr/woodpecker` for PR verification. ODE's Woodpecker workflow
    runs only on main pushes, so do not require a nonexistent ODE PR check.
 
-The API credential available during this change could inspect repository hooks
-and keys but could not manage GitHub App installations. No CircleCI token or
-connector was available. The only repository webhooks found for these projects
-were Woodpecker hooks; no deploy key was clearly identified as CircleCI-owned.
-Account-side removal therefore needs an authenticated CircleCI/GitHub App admin.
+The organization-admin inspection identified CircleCI App installation
+`192397789`, currently set to **All repositories**. Open its
+[installation settings](https://github.com/organizations/g18Atc/settings/installations/192397789),
+switch **Repository access** to **Only select repositories**, and exclude
+`fet-server`, `fet-frontend`, and `de_solver`. Preserve access to
+`demo-repository` if it should continue using CircleCI. GitHub's targeted
+repository-removal API requires selected-repository mode and cannot remove a
+repository while the installation is set to All repositories.
+
+No CircleCI token or connector was available. The only repository webhooks
+found for these projects were Woodpecker hooks; no deploy key was clearly
+identified as CircleCI-owned. Account-side removal therefore needs an
+authenticated CircleCI/GitHub App admin to change the all-repository selection
+and stop the CircleCI projects.
 
 ## Verification and remaining checks
 
