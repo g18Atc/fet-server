@@ -46,6 +46,13 @@ for (const endpoint of ['/', '/workspace/projects/test', '/auth/sign-in']) {
 }
 assert.equal((await fetch(`${base}/assets/smoke.js`)).status, 200);
 assert.equal((await fetch(`${base}/assets/missing.js`)).status, 404);
+const docsRedirect = await fetch(`${base}/api/docs`, { redirect: 'manual' });
+assert.equal(docsRedirect.status, 308);
+assert.equal(new URL(docsRedirect.headers.get('location'), base).pathname, '/fet/api/docs/');
+const docsPage = await fetch(`${base}/api/docs/`);
+assert.equal(docsPage.status, 200);
+assert.match(await docsPage.text(), /FET Swagger docs smoke/);
+assert.equal((await fetch(`${base}/api/docs/missing.js`)).status, 404);
 const missingApi = await fetch(`${base}/api/missing`);
 assert.ok(missingApi.status >= 400);
 assert.doesNotMatch(await missingApi.text(), /FET frontend smoke/);
