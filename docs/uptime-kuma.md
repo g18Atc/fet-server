@@ -2,6 +2,10 @@
 
 Dashboard: **https://group18atc-monitor.duckdns.org** after completing setup.
 Register that DuckDNS hostname and point its A record to **161.97.151.84**.
+In DuckDNS's subdomain field type only `group18atc-monitor`, using an ASCII
+hyphen. Do not enter a scheme, `.duckdns.org`, a slash, or whitespace. DuckDNS
+adds the suffix automatically. Confirm with
+`getent ahostsv4 group18atc-monitor.duckdns.org` before enabling HTTPS.
 Remove an AAAA record unless the VPS serves that IPv6 address correctly.
 
 The independent Compose project `vps-monitoring` lives in
@@ -14,23 +18,23 @@ support hosting under a URL prefix such as `/monitoring/`.
 ## 1. Install privately from PuTTY
 
 Run as root in your existing trusted PuTTY session. Docker, Compose, and the
-existing FET ingress network must already be available. Before the monitoring
-PR is merged, use its branch to extract only the monitoring bundle:
+existing FET ingress network must already be available. Extract only the
+monitoring bundle from the reviewed `develop` branch:
 
 ```bash
 (
   set -euo pipefail
-  git -C /opt/fet/source fetch origin feat/uptime-kuma-vps
+  git -C /opt/fet/source fetch origin develop
   install -d -m 0750 /opt/monitoring/source
-  git -C /opt/fet/source archive origin/feat/uptime-kuma-vps deploy/monitoring |
+  git -C /opt/fet/source archive origin/develop deploy/monitoring |
     tar -x -C /opt/monitoring/source
   bash /opt/monitoring/source/deploy/monitoring/install.sh
 )
 ```
 
 This uses the existing source checkout's GitHub credentials without changing
-its branch. After the PR is merged, extract from the branch containing that PR
-instead. The installer saves timestamped copies of changed configuration files
+its branch. For a production-only source, use `main` after promoting these
+changes to it. The installer saves timestamped copies of changed configuration files
 on repeat runs and preserves the database volume. Review local configuration
 changes before reinstalling. It does not expose the first-account setup page.
 

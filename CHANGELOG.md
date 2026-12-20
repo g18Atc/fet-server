@@ -4,6 +4,13 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 
 ## [Unreleased]
 
+### Deployment documentation
+- Document self-hosted PostgreSQL/Redis, main-branch Woodpecker deployment, and
+  shared Uptime Kuma monitoring on the VPS under the `g18Atc` repositories.
+- Update OpenAPI and Postman production URLs, local/VPS environments, auth setup,
+  health paths, and the private metrics endpoint. Reserve `/fet/api/docs/` for
+  the frontend's built Swagger documentation before the API proxy.
+
 ### Added
 - **Signed Outgoing Project Webhooks (`FET-305`, `src/routes/webhooks.ts`, `src/services/webhookService.ts`, `src/worker/fetWorker.ts`):**
   - Added `project_webhooks` schema table (`db/schema.sql`, `src/config/db.ts`, `migrations/1700000000004_project_webhooks.js`) and `GET/POST/PATCH/DELETE /api/projects/:projectId/webhooks`.

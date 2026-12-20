@@ -24,6 +24,10 @@ For setup, see the [PuTTY walkthrough](docs/putty-deployment.md),
 [VPS deployment reference](docs/vps-deployment.md), and
 [test accounts and example projects](docs/test-seed.md).
 
+Sprint SRS/SDD files retain their original requirement history. The deployment
+guides above define the current VPS topology and supersede earlier hosted
+provider examples.
+
 A REST API and relational PostgreSQL backend reverse-engineered from **FET (Free Timetabling Software) v7.14.0**, powered by the native headless `fet-cl` engine, BullMQ, and Redis. The VPS stack hosts its own database and queue.
 
 ---
@@ -44,6 +48,7 @@ A REST API and relational PostgreSQL backend reverse-engineered from **FET (Free
 
 - **OpenAPI 3.0.3 Spec (Bruno Import):** [docs/openapi.yml](docs/openapi.yml)
 - **Postman v2.1 Collection:** [postman/fet-timetabling-api.postman_collection.json](postman/fet-timetabling-api.postman_collection.json)
+- **VPS API guide and collection environments:** [docs/api-reference.md](docs/api-reference.md)
 - **PDF API Reference:** [docs/api-endpoints-documentation.pdf](docs/api-endpoints-documentation.pdf)
 - **FET 7.14.0 Reverse-Engineering Analysis:** [docs/fet-analysis.md](docs/fet-analysis.md)
 - **FET-109 Normalization, Pagination & Index Specs:** [docs/fet-109-srs.md](docs/fet-109-srs.md) & [docs/fet-109-sdd.md](docs/fet-109-sdd.md)

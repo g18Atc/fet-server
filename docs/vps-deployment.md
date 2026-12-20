@@ -89,8 +89,7 @@ only the FET handler. Compare it with the live version first if you have changed
 ODE routing since that checkout. The overlay mounts this separate file, so ODE's
 tracked Caddyfile remains clean and its existing deploy guard continues to work.
 
-In PuTTY, set `ODE_PROJECT_DIR` to the **existing** ODE checkout (the original
-walkthrough used `/root/apps/de_solver`; confirm the actual path). Run:
+In PuTTY, set `ODE_PROJECT_DIR` to the **existing** ODE checkout `/root/ode_platform/de_solver`. Run:
 
 ```bash
 cd "$ODE_PROJECT_DIR"
@@ -103,10 +102,12 @@ docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
   -f /opt/fet/shared/ode-compose.fet.yaml up -d --no-deps caddy
 ```
 
-Use all three files for later Caddy maintenance; omitting the overlay when
+Before Kuma is enabled, retain these three files for Caddy maintenance; omitting the overlay when
 recreating Caddy would remove FET's route/network. ODE's normal pipeline targets
 only `db app`, so it leaves this shared proxy and the CI services running.
 Do not change ODE's Compose project name or start another copy of its stack.
+Once Kuma is enabled, append its fourth overlay as shown in [monitoring operations](uptime-kuma.md#routine-operations-and-backup); do not recreate Caddy with only the three-file command above.
+
 Its existing TLS volumes, ACME email, domain, and Woodpecker configuration remain
 in use. No new certificate or OAuth registration is required for `/fet/`.
 The private gateway trusts forwarded headers only from private/loopback peers,
