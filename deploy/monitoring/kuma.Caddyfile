@@ -1,0 +1,4 @@
+group18atc-monitor.duckdns.org {
+    encode gzip
+    reverse_proxy vps-uptime-kuma:3001
+}

@@ -1,0 +1,5 @@
+# Add after ODE's base, Woodpecker, and FET overlay files.
+services:
+  caddy:
+    volumes:
+      - /opt/monitoring/uptime-kuma/kuma.Caddyfile:/etc/caddy/conf.d/uptime-kuma.caddy:ro
