@@ -5,6 +5,8 @@ All notable changes to **FET Timetabling API (`fet-timetabling-api`)** are docum
 ## [Unreleased]
 
 ### Deployment documentation
+- Remove backend CircleCI configuration. Keep tests and OpenAPI validation in
+  Woodpecker and the Docker integration test on disposable runners only.
 - Document self-hosted PostgreSQL/Redis, main-branch Woodpecker deployment, and
   shared Uptime Kuma monitoring on the VPS under the `g18Atc` repositories.
 - Update OpenAPI and Postman production URLs, local/VPS environments, auth setup,

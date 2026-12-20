@@ -14,9 +14,10 @@ steps:
     commands:
       # The installer acceptance test creates and extracts a .tar.xz fixture.
       - apt-get update
-      - apt-get install -y --no-install-recommends xz-utils
+      - apt-get install -y --no-install-recommends xz-utils python3-yaml
       - npm ci --ignore-scripts
       - npm test
+      - python3 scripts/check-openapi.py
 
   - name: deploy-vps
     image: alpine:3.23
