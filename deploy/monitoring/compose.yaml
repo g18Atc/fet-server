@@ -1,0 +1,32 @@
+name: vps-monitoring
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.13
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:3102:3001'
+    environment:
+      TZ: Africa/Nairobi
+    volumes:
+      - kuma-data:/app/data
+      - ./seed-monitors.cjs:/config/seed-monitors.cjs:ro
+      - ./monitors.json:/config/monitors.json:ro
+    networks:
+      ingress:
+        aliases: [vps-uptime-kuma]
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  kuma-data:
+
+networks:
+  ingress:
+    external: true
+    name: fet_ingress

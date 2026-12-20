@@ -11,6 +11,10 @@
 For automatic frontend and API releases after merging to `main`, follow the
 [Woodpecker deployment guide](docs/woodpecker-main-deployment.md).
 
+For shared FET, ODE, and Woodpecker availability monitoring, follow the
+[Uptime Kuma setup guide](docs/uptime-kuma.md). Its dashboard is configured for
+`https://group18atc-monitor.duckdns.org` after installation and DNS setup.
+
 The API is published under `/fet/api`. Internal routes listed below use `/api/...`;
 prepend `/fet` when calling them through the VPS. For example,
 `/api/auth/login` is `https://group18atc.duckdns.org/fet/api/auth/login`.

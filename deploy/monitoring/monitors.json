@@ -1,0 +1,32 @@
+[
+  {
+    "name": "FET frontend",
+    "type": "http",
+    "url": "https://group18atc.duckdns.org/fet/",
+    "accepted_statuscodes": ["200"]
+  },
+  {
+    "name": "FET API readiness (PostgreSQL, Redis, FET engine)",
+    "type": "http",
+    "url": "https://group18atc.duckdns.org/fet/health/ready",
+    "accepted_statuscodes": ["200"]
+  },
+  {
+    "name": "ODE Solver frontend",
+    "type": "http",
+    "url": "https://group18atc.duckdns.org/ode/",
+    "accepted_statuscodes": ["200"]
+  },
+  {
+    "name": "ODE Solver API health",
+    "type": "http",
+    "url": "https://group18atc.duckdns.org/ode/api/health",
+    "accepted_statuscodes": ["200"]
+  },
+  {
+    "name": "Woodpecker server health",
+    "type": "http",
+    "url": "https://161.97.151.84/healthz",
+    "accepted_statuscodes": ["204"]
+  }
+]
