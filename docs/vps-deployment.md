@@ -309,10 +309,11 @@ private keys are normalized and validated before SSH; PuTTY `.ppk` files must
 be exported to OpenSSH format for CI. Adding the
 repository alone does not deploy. CI needs outbound SSH access to the VPS.
 No Docker socket or privileged Woodpecker plugin is needed in the agent.
-CircleCI's `vps-integration` machine job verifies the real container stack on a
-disposable Linux runner; it never deploys or receives VPS credentials. A matching
-GitHub `VPS Integration` workflow is available if Actions is enabled later;
-Actions was disabled in this repository when this change was prepared.
+The GitHub `VPS Integration` workflow verifies the real container stack only on
+a disposable Linux runner if Actions is enabled. Do not move that job onto the
+production Woodpecker agent: its cleanup uses Compose project `fet` and removes
+volumes. CircleCI configuration is removed. Complete the account-side
+[CircleCI disconnection](circleci-removal.md) to stop external triggers too.
 
 ## 6. Verify and operate
 
