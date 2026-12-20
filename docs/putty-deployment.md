@@ -13,10 +13,11 @@ stack; the integration script is for disposable CI and removes its test volumes.
 
 ## 1. Merge the deployment PR and connect
 
-PR [#85](https://github.com/g18Atc/fet-server/pull/85) must be reviewed and
-merged into `develop` before following this production walkthrough. It was still
-open when these instructions were prepared. Do not merge just to bypass unresolved
-checks. Full Docker/VPS validation is still pending.
+Use a reviewed revision containing the self-hosted deployment scripts. Feature
+PRs target `develop`; production releases promote `develop` to `main`. Existing
+installations should follow the update instructions rather than bootstrap or
+restore their populated database. See [API collection setup](api-reference.md)
+and [shared monitoring](uptime-kuma.md) for the current public URLs.
 
 In PuTTY set:
 
@@ -329,7 +330,7 @@ curl --fail -I https://161.97.151.84
 
 Caddy is briefly recreated to add its network/config mount. The ODE app/database
 and Woodpecker containers are left running; their TLS volumes are retained.
-Use all three Compose files for future Caddy maintenance. Keep `COMPOSE_PROFILES`
+After Kuma HTTPS is enabled, use all four Compose files from [the monitoring guide](uptime-kuma.md) for Caddy maintenance. Before that step, retain these three files. Keep `COMPOSE_PROFILES`
 empty in FET; do not start its standalone public `edge` profile here.
 
 ## 9. Prepare and publish the frontend

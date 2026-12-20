@@ -6,6 +6,13 @@ This document captures a comprehensive, code-verified engineering and product au
 
 ## Implementation Status Tracker
 
+The roadmap retains original audit motivations, including hosted-provider
+examples. Current production uses self-hosted PostgreSQL/Redis on the VPS,
+main-branch Woodpecker deployment, and shared monitoring. Use
+[current VPS operations](docs/vps-deployment.md),
+[API collections](docs/api-reference.md), and [Kuma setup](docs/uptime-kuma.md)
+for the active topology and URLs.
+
 | Section | Title | Status | Tracking / PR |
 | :--- | :--- | :--- | :--- |
 | **1.1–1.3** | BullMQ `lockDuration`, orphan `RUNNING` recovery, `POST /jobs/:jobId/cancel` | **Completed** | Merged on `develop` |

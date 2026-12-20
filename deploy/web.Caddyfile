@@ -9,6 +9,14 @@
 :80 {
     redir /fet /fet/ 308
 
+    redir /fet/api/docs /fet/api/docs/ 308
+    # Swagger is part of the frontend build; reserve it before the API proxy.
+    handle_path /fet/api/docs/* {
+        root * /srv/fet/current/api/docs
+        header Cache-Control "no-cache"
+        file_server
+    }
+
     @fetApi path /fet/api /fet/api/*
     handle @fetApi {
         uri strip_prefix /fet

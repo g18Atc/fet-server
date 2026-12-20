@@ -1,8 +1,14 @@
 # Auth Test Credentials
 
-These are the initial users seeded into the database by `scripts/seedNeon.ts`
-(run with `npm run seed:db`). They exist for local development and acceptance
-testing of the RBAC authentication mechanism only.
+These are the test users created by `deploy/bootstrap-test-vps.sh --start`
+using `scripts/seed-test-fixtures.js` and self-hosted PostgreSQL. The legacy
+`npm run seed:db` command is not the curated VPS bootstrap. These accounts
+exist for acceptance testing of the RBAC authentication mechanism only.
+
+On the VPS, prepend `/fet` to the internal `/api/...` routes below. Sign in at
+https://group18atc.duckdns.org/fet/ or call
+`POST https://group18atc.duckdns.org/fet/api/auth/login`. Enable the Postman
+cookie jar or supply the returned access token for protected requests.
 
 ## Seed users
 
@@ -42,5 +48,6 @@ additionally require `ADMIN` or `SCHEDULER` (`authorize` middleware):
 
 These are **development/test credentials only**. Passwords are stored as scrypt
 hashes in the `users` table; the plaintext values above must **not** be used in
-production. Rotate all credentials and remove this seed before deploying to any
-non-local environment.
+production use with real institutional data. A disposable VPS test installation
+may use the curated fixtures temporarily; rotate these known passwords and
+review seeded accounts before opening the service to real users.
