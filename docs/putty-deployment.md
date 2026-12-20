@@ -13,7 +13,7 @@ stack; the integration script is for disposable CI and removes its test volumes.
 
 ## 1. Merge the deployment PR and connect
 
-PR [#85](https://github.com/ronaldgosso/fet-server/pull/85) must be reviewed and
+PR [#85](https://github.com/g18Atc/fet-server/pull/85) must be reviewed and
 merged into `develop` before following this production walkthrough. It was still
 open when these instructions were prepared. Do not merge just to bypass unresolved
 checks. Full Docker/VPS validation is still pending.
@@ -85,7 +85,7 @@ install -d -m 755 /opt/fet/frontend
 For a first checkout:
 
 ```bash
-git clone --branch develop https://github.com/ronaldgosso/fet-server.git /opt/fet/source
+git clone --branch develop https://github.com/g18Atc/fet-server.git /opt/fet/source
 ```
 
 If `/opt/fet/source` already exists, inspect its status instead of cloning over it:
@@ -168,7 +168,7 @@ fet() {
 }
 fet config --quiet
 fet build api
-docker pull postgres:17-bookworm
+docker pull postgres:18-bookworm
 docker pull redis:7.2-bookworm
 docker pull caddy:2-alpine
 ```
@@ -202,11 +202,11 @@ paste these credentials into chat. Check source access/version:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  postgres:17-bookworm sh -ec \
+  postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SHOW server_version;"'
 ```
 
-The source must be PostgreSQL <=17 for this migration toolchain. Stop if it is
+The source must be PostgreSQL <=18 for this migration toolchain. Stop if it is
 newer or TLS/access fails; do not disable certificate verification. The client
 mounts the VPS CA bundle explicitly, because the PostgreSQL image may not include
 its own system CA store. Keep `sslmode=verify-full`. See
@@ -241,7 +241,7 @@ zero unfinished rows as well:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  postgres:17-bookworm sh -ec \
+  postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT count(*) AS unfinished_jobs FROM timetable_jobs WHERE status IN ('\''PENDING'\'', '\''RUNNING'\'');"'
 ```
 
@@ -252,7 +252,7 @@ completion. Save baseline counts and restore:
 docker run --rm --env-file /root/fet-source.env \
   -v /etc/ssl/certs/ca-certificates.crt:/source-ca.pem:ro \
   -e PGSSLROOTCERT=/source-ca.pem \
-  -v /opt/fet/shared/counts.sql:/counts.sql:ro postgres:17-bookworm sh -ec \
+  -v /opt/fet/shared/counts.sql:/counts.sql:ro postgres:18-bookworm sh -ec \
   'exec psql "$SOURCE_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -f /counts.sql' \
   > /opt/fet/shared/source-counts.txt
 cd "$FET_RELEASE"
@@ -355,8 +355,10 @@ before production. For a first manual build of an unpatched checkout:
 git switch -c deploy/fet-vps-prefix
 git apply --check /opt/fet/source/deploy/frontend-prefix.patch
 git apply /opt/fet/source/deploy/frontend-prefix.patch
-git diff -- src/main.tsx vite.config.js
-git add src/main.tsx vite.config.js
+git apply --check /opt/fet/source/deploy/frontend-logo-prefix.patch
+git apply /opt/fet/source/deploy/frontend-logo-prefix.patch
+git diff -- src/main.tsx vite.config.js src/pages/Login.tsx src/pages/Register.tsx
+git add src/main.tsx vite.config.js src/pages/Login.tsx src/pages/Register.tsx
 git commit -m 'fix(deploy): support the /fet frontend base path'
 ```
 
@@ -370,7 +372,7 @@ normal PR process rather than losing it on the next checkout update.
 cp /opt/fet/source/deploy/frontend.env.example .env.production.local
 docker run --rm -v "$PWD:/workspace" -w /workspace node:24-bookworm-slim \
   sh -ec 'npm ci --ignore-scripts && npm run build -- --base=/fet/'
-FRONTEND_REVISION=$(git rev-parse HEAD)
+FRONTEND_REVISION=$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)
 bash /opt/fet/source/deploy/publish-frontend.sh "$PWD/dist" "$FRONTEND_REVISION"
 ```
 
@@ -379,6 +381,41 @@ contains `VITE_API_BASE_URL=https://group18atc.duckdns.org/fet` and
 `VITE_API_URL=https://group18atc.duckdns.org/fet/api`. Do not add another `/api`
 to the general base: that client appends it itself. The publisher checks the
 asset prefix and atomically switches the frontend release.
+
+### Repair logos in an already published frontend
+
+The login and registration logos must respect Vite's `/fet/` base path. If
+the browser requests `/college-logo.webp` and gets 404, update the backend
+checkout to include `deploy/frontend-logo-prefix.patch`, then run this block.
+It preserves existing frontend changes and stops if the patch cannot apply.
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/fet/frontend-source
+  patch_file=/opt/fet/source/deploy/frontend-logo-prefix.patch
+  if git apply --check "$patch_file"; then
+    git apply "$patch_file"
+  elif git apply --reverse --check "$patch_file"; then
+    echo 'Logo patch already applied'
+  else
+    echo 'Frontend source differs; inspect the logo paths before rebuilding' >&2
+    exit 1
+  fi
+  docker run --rm -v "$PWD:/workspace" -w /workspace node:24-bookworm-slim \
+    sh -ec 'npm ci --ignore-scripts && npm run build -- --base=/fet/'
+  FRONTEND_REVISION=$(find dist -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-40)
+  bash /opt/fet/source/deploy/publish-frontend.sh "$PWD/dist" "$FRONTEND_REVISION"
+)
+curl --fail -I https://group18atc.duckdns.org/fet/college-logo.webp
+```
+
+Then hard-refresh the browser and sign in again. A 401 from session/refresh
+while signed out is expected; project requests require authentication. If
+401 responses continue after a successful login, inspect the Network tab's
+full request URL (it must start with `/fet/api/`) and whether the login
+response sets a cookie and subsequent requests send it. Do not share cookie
+or token values.
 
 ## 10. Verify through the browser
 
@@ -411,14 +448,14 @@ repository-owner list, preserving every other setting:
 nano "$ODE_PROJECT_DIR/.env"
 ```
 
-Set `WOODPECKER_REPO_OWNERS=g18Atc,ronaldgosso`, retaining any other owners already
-present. Then:
+Ensure `WOODPECKER_REPO_OWNERS` includes `g18Atc`, retaining any other owners
+already present. Both FET repositories now use this owner. After any edit:
 
 ```bash
 ode up -d --no-deps woodpecker-server
 ```
 
-In https://161.97.151.84 enable `ronaldgosso/fet-server`, set its configuration
+In https://161.97.151.84 enable `g18Atc/fet-server`, set its configuration
 path to `.woodpecker.yml`, and its workflow limit to 1. Add these repository
 secrets, allowed for trusted push events only:
 
@@ -442,9 +479,10 @@ Copy the complete OpenSSH private key directly into the CI secret field, with
 real line breaks. Do not use a `.pub` file or a PuTTY `.ppk` file. FET's database,
 Redis, and JWT secrets stay in `/opt/fet/shared/.env.vps`.
 
-A subsequent reviewed push/merge to `develop` runs tests and deploys that backend
-commit. PR events run tests only. The workflow does not rebuild the separate
-frontend repository; publish a new frontend build when that repository changes.
+A subsequent reviewed push/merge to `main` runs tests and deploys that backend
+commit. PR events run tests only. The frontend has its own main-branch pipeline.
+Follow [the two-repository CI setup](woodpecker-main-deployment.md) to activate
+both repositories. Promote the deployment changes to `main` before enabling CI.
 ODE keeps its own main-branch deployment workflow and existing agent.
 
 ## 12. Useful commands after deployment
