@@ -115,8 +115,13 @@ Hard-refresh, sign in, open an existing project, and generate a small timetable
 to verify workers and live progress. HTTP smoke checks do not verify browser
 authentication. Disable any other CI production deploy trigger before enabling
 Woodpecker so two systems cannot deploy the same application concurrently.
-The frontend CI change removes CircleCI's `deploy-cloudflare-production`
-workflow invocation; its Cloudflare preview deployment remains available.
+CircleCI configuration is removed from both FET repositories, and ODE already
+has no CircleCI configuration. Woodpecker performs backend tests/OpenAPI checks
+and frontend lint, types, core tests, unit coverage, API synchronization, build,
+and bundle-budget checks. Browser E2E remains an explicit local check using
+`npm run test:e2e`; the production agent does not run the destructive disposable
+Docker integration test. Cloudflare previews are no longer published by CircleCI.
+Complete [account-side disconnection](circleci-removal.md) in CircleCI/GitHub.
 
 The frontend pipeline source is also supplied in `deploy/frontend-ci/` for
 reference. Its files belong at the frontend repository root, with scripts under

@@ -13,8 +13,17 @@ steps:
       VITE_AUTH_MODE: api
     commands:
       - npm ci --ignore-scripts
-      - npm test
+      - npm run lint
+      - npm run typecheck
+      - npm run test:core
+      - npm run test:coverage -- --maxWorkers=2
+      - npm run openapi:lint
+      - npm run api:check
+      - cp src/types/openapi.d.ts /tmp/fet-openapi-before.d.ts
+      - npm run openapi:types
+      - cmp /tmp/fet-openapi-before.d.ts src/types/openapi.d.ts
       - npm run build -- --base=/fet/
+      - npm run build:budget
 
   - name: publish-vps
     image: alpine:3.23
