@@ -32,14 +32,14 @@ x-app: &app
 
 services:
   postgres:
-    image: postgres:17-bookworm
+    image: postgres:18-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_DB: fet
       POSTGRES_USER: fet
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data-v18:/var/lib/postgresql
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U fet -d fet']
       interval: 5s
@@ -154,7 +154,7 @@ networks:
   backend:
 
 volumes:
-  postgres-data:
+  postgres-data-v18:
   redis-data:
   caddy-data:
   caddy-config:

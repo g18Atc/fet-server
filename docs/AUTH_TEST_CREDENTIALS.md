@@ -6,6 +6,10 @@ testing of the RBAC authentication mechanism only.
 
 ## Seed users
 
+For the curated accounts-and-example-projects SQL upload, see
+[Minimal FET test seed](test-seed.md). The generated seed uses the passwords below
+and grants each account access to all four included example projects.
+
 | Role | Email | Password |
 |------|-------|----------|
 | ADMIN | `admin@example.com` | `Admin123!` |

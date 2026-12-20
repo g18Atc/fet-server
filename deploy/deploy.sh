@@ -30,6 +30,7 @@ profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' "$root/shared/.env.vps" | tr -d '\r'
 edge=false
 case ",${COMPOSE_PROFILES:-$profiles}," in *,edge,*) edge=true ;; esac
 dc config --quiet
+bash deploy/check-postgres-version.sh
 # Build before draining the current release. A build failure leaves it running.
 dc build api
 dc pull postgres redis

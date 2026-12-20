@@ -8,7 +8,7 @@ For a first deployment, follow the [ordered PuTTY walkthrough](putty-deployment.
 This setup reuses the infrastructure in `ode_platform` (`g18Atc/de_solver`):
 its running Caddy container, DuckDNS domain/TLS state, Woodpecker server/agent,
 and SSH deployment credentials. It does not install a second public proxy or CI
-server. FET keeps its own PostgreSQL 17 and BSD-licensed Redis 7.2 containers,
+server. FET keeps its own PostgreSQL 18 and BSD-licensed Redis 7.2 containers,
 volumes, migrations, and backups under Compose project `fet`.
 
 ## 1. Settings reused from ODE
@@ -26,7 +26,7 @@ volumes, migrations, and backups under Compose project `fet`.
 | FET deployment root | `/opt/fet` (different from the ODE checkout) |
 | Shared ingress network | `fet_ingress`; only the FET web gateway joins it |
 | Internal FET upstream | `fet-web:80` |
-| Deployment branch | FET uses `develop`; ODE retains its existing `main` workflow |
+| Deployment branch | FET uses `main`; ODE retains its existing `main` workflow |
 
 The ODE files were inspected locally; the live host was not modified. The exact
 ODE checkout path and secret values are not recorded in those files. Use the
@@ -171,6 +171,23 @@ fall through to the SPA. Back up the frontend directory independently.
 
 ## 4. Migrate existing data once
 
+The source was inspected and reports PostgreSQL 18.7. The stack now uses
+PostgreSQL 18 and a separate `postgres-data-v18` volume mounted at
+`/var/lib/postgresql`. Existing PostgreSQL 17 containers are refused by the
+deployment/restore scripts; preserve their volumes and plan any existing-target
+migration explicitly. Never point a PostgreSQL 18 server at PostgreSQL 17 files.
+
+For an uploaded custom-format backup, no source connection or source CA is needed:
+
+```bash
+# From the new release directory, after freezing the old FET writers:
+bash deploy/restore-backup.sh --source-quiesced /opt/fet/backups/fet.dump
+```
+
+The destination must be empty. Compare restored counts with the accompanying
+manifest, and retain the existing JWT_SECRET. A snapshot taken while the old
+app still accepts writes must be refreshed at final cutover.
+
 Take and retain a source backup before cutover. The repository does not contain
 production data. Do not run the dataset seed during migration: it is demo data.
 
@@ -188,7 +205,7 @@ production data. Do not run the dataset seed during migration: it is demo data.
    `SOURCE_DATABASE_URL=postgresql://...?...sslmode=verify-full` (use a proper
    `&sslmode=verify-full` if the URL already has query parameters). Prefer the
    source database's direct connection endpoint. Do not paste it into shell
-   history. Source PostgreSQL must be <=17 for the supplied pg_dump 17 client;
+   history. Source PostgreSQL must be <=18 for the supplied pg_dump 18 client;
    check `SHOW server_version` and adjust the client/target together if needed.
 4. Run:
 
@@ -223,7 +240,7 @@ After this PR is merged, prepare the first source release in PuTTY:
 
 ```bash
 install -d -m 700 /opt/fet/shared /opt/fet/releases /opt/fet/incoming /opt/fet/backups
-git clone --branch develop https://github.com/ronaldgosso/fet-server.git /opt/fet/source
+git clone --branch main https://github.com/g18Atc/fet-server.git /opt/fet/source
 cd /opt/fet/source
 revision=$(git rev-parse HEAD)
 mkdir -p "/opt/fet/releases/$revision"
@@ -253,8 +270,9 @@ There is a maintenance window during the drain/migration/start sequence; this
 single-VPS deployment does not promise zero downtime.
 
 Reuse the Woodpecker server at `https://161.97.151.84`. Its ODE setup defaults
-`WOODPECKER_REPO_OWNERS` to `g18Atc`, which excludes this backend's owner.
-In the existing ODE `.env`, set `WOODPECKER_REPO_OWNERS=g18Atc,ronaldgosso`.
+`WOODPECKER_REPO_OWNERS` to `g18Atc`, which now includes both FET repositories.
+Keep any additional owners already allowed in the existing ODE `.env`.
+Only if that allowlist needs changing, apply the edit and then proceed below.
 From the existing ODE checkout, recreate only `woodpecker-server` with all three
 Compose files, outside a running workflow:
 
@@ -263,11 +281,11 @@ docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
   -f /opt/fet/shared/ode-compose.fet.yaml up -d --no-deps woodpecker-server
 ```
 
-Activate `ronaldgosso/fet-server`, keep the default `.woodpecker.yml` path, and
+Activate `g18Atc/fet-server`, keep the default `.woodpecker.yml` path, and
 set its workflow limit to 1. The existing ODE agent already runs one workflow
 at a time; reuse it rather than creating another Docker agent.
 Configure these repository secrets, restricted to **push** events on trusted
-`develop` commits (never grant deployment secrets to pull requests):
+`main` commits (never grant deployment secrets to pull requests):
 
 | Secret | Value |
 | --- | --- |
@@ -283,7 +301,7 @@ connection before saving known_hosts. The pipeline enforces host-key checking;
 it does not trust a fresh ssh-keyscan result. Database/Redis/JWT secrets stay
 in the VPS environment file and are not uploaded by CI.
 
-PR events run tests only. A push/merge to `develop` runs tests, copies exactly
+PR events run tests only. A push/merge to `main` runs tests, copies exactly
 that commit via SSH/SCP, and invokes the VPS deployment script. Like ODE, a
 delayed pipeline skips deployment if its branch has already advanced. CRLF
 private keys are normalized and validated before SSH; PuTTY `.ppk` files must
