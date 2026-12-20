@@ -13,7 +13,7 @@ stack; the integration script is for disposable CI and removes its test volumes.
 
 ## 1. Merge the deployment PR and connect
 
-PR [#85](https://github.com/ronaldgosso/fet-server/pull/85) must be reviewed and
+PR [#85](https://github.com/g18Atc/fet-server/pull/85) must be reviewed and
 merged into `develop` before following this production walkthrough. It was still
 open when these instructions were prepared. Do not merge just to bypass unresolved
 checks. Full Docker/VPS validation is still pending.
@@ -85,7 +85,7 @@ install -d -m 755 /opt/fet/frontend
 For a first checkout:
 
 ```bash
-git clone --branch develop https://github.com/ronaldgosso/fet-server.git /opt/fet/source
+git clone --branch develop https://github.com/g18Atc/fet-server.git /opt/fet/source
 ```
 
 If `/opt/fet/source` already exists, inspect its status instead of cloning over it:
@@ -448,14 +448,14 @@ repository-owner list, preserving every other setting:
 nano "$ODE_PROJECT_DIR/.env"
 ```
 
-Set `WOODPECKER_REPO_OWNERS=g18Atc,ronaldgosso`, retaining any other owners already
-present. Then:
+Ensure `WOODPECKER_REPO_OWNERS` includes `g18Atc`, retaining any other owners
+already present. Both FET repositories now use this owner. After any edit:
 
 ```bash
 ode up -d --no-deps woodpecker-server
 ```
 
-In https://161.97.151.84 enable `ronaldgosso/fet-server`, set its configuration
+In https://161.97.151.84 enable `g18Atc/fet-server`, set its configuration
 path to `.woodpecker.yml`, and its workflow limit to 1. Add these repository
 secrets, allowed for trusted push events only:
 

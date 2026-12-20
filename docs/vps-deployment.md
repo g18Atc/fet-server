@@ -240,7 +240,7 @@ After this PR is merged, prepare the first source release in PuTTY:
 
 ```bash
 install -d -m 700 /opt/fet/shared /opt/fet/releases /opt/fet/incoming /opt/fet/backups
-git clone --branch main https://github.com/ronaldgosso/fet-server.git /opt/fet/source
+git clone --branch main https://github.com/g18Atc/fet-server.git /opt/fet/source
 cd /opt/fet/source
 revision=$(git rev-parse HEAD)
 mkdir -p "/opt/fet/releases/$revision"
@@ -270,8 +270,9 @@ There is a maintenance window during the drain/migration/start sequence; this
 single-VPS deployment does not promise zero downtime.
 
 Reuse the Woodpecker server at `https://161.97.151.84`. Its ODE setup defaults
-`WOODPECKER_REPO_OWNERS` to `g18Atc`, which excludes this backend's owner.
-In the existing ODE `.env`, set `WOODPECKER_REPO_OWNERS=g18Atc,ronaldgosso`.
+`WOODPECKER_REPO_OWNERS` to `g18Atc`, which now includes both FET repositories.
+Keep any additional owners already allowed in the existing ODE `.env`.
+Only if that allowlist needs changing, apply the edit and then proceed below.
 From the existing ODE checkout, recreate only `woodpecker-server` with all three
 Compose files, outside a running workflow:
 
@@ -280,7 +281,7 @@ docker compose -f docker-compose.yml -f docker-compose.woodpecker.yml \
   -f /opt/fet/shared/ode-compose.fet.yaml up -d --no-deps woodpecker-server
 ```
 
-Activate `ronaldgosso/fet-server`, keep the default `.woodpecker.yml` path, and
+Activate `g18Atc/fet-server`, keep the default `.woodpecker.yml` path, and
 set its workflow limit to 1. The existing ODE agent already runs one workflow
 at a time; reuse it rather than creating another Docker agent.
 Configure these repository secrets, restricted to **push** events on trusted

@@ -5,7 +5,7 @@ are two independent repositories and pipelines:
 
 | Repository | Merge target | Result |
 | --- | --- | --- |
-| `ronaldgosso/fet-server` | `main` | Test, build API image, drain workers, back up PostgreSQL, migrate, restart API/workers/web |
+| `g18Atc/fet-server` | `main` | Test, build API image, drain workers, back up PostgreSQL, migrate, restart API/workers/web |
 | `g18Atc/fet-frontend` | `main` | Test, build Vite for `/fet/`, upload static assets, atomically publish |
 
 Both pipelines also verify pull requests without deploying. A merge to `main`
@@ -42,9 +42,9 @@ touch /opt/fet/shared/deploy-enabled
 chmod 600 /opt/fet/shared/deploy-enabled
 ```
 
-If both repository owners are not already allowed, edit
+Both repositories now belong to `g18Atc`. If that owner is not already allowed, edit
 `/root/ode_platform/de_solver/.env` so `WOODPECKER_REPO_OWNERS` includes
-`g18Atc,ronaldgosso`, preserving other owners. Recreate only the CI server:
+`g18Atc`, preserving other owners. Only after an allowlist edit, recreate the CI server:
 
 ```bash
 cd /root/ode_platform/de_solver
