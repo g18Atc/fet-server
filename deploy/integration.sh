@@ -12,8 +12,10 @@ umask 077
   printf 'FET_FRONTEND_DIR=%s/.deploy/frontend\n' "$PWD"
 } > .env.vps
 mkdir -p .deploy/frontend/current/assets
+mkdir -p .deploy/frontend/current/api/docs
 printf '%s\n' '<!doctype html><html><body>FET frontend smoke</body></html>' > .deploy/frontend/current/index.html
 printf '%s\n' 'console.log("FET asset smoke");' > .deploy/frontend/current/assets/smoke.js
+printf '%s\n' '<!doctype html><html><body>FET Swagger docs smoke</body></html>' > .deploy/frontend/current/api/docs/index.html
 dc() { docker compose --env-file .env.vps -p fet "$@"; }
 cleanup() {
   result=$?

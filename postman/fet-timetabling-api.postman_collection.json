@@ -1,18 +1,18 @@
 {
   "info": {
     "name": "FET Timetabling API Platform v2.0",
-    "description": "Complete Postman v2.1 collection for the Neon-backed FET 7.14.0 Timetabling Platform (Cookie-backed RBAC Auth via fet.session, Normalized camelCase DTOs, optional ?limit=&offset=&search= pagination, Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock).",
+    "description": "Complete Postman v2.1 collection for the self-hosted PostgreSQL FET 7.14.0 Timetabling Platform (Cookie-backed RBAC Auth via fet.session, Normalized camelCase DTOs, optional ?limit=&offset=&search= pagination, Health & Catalog, Projects, Full FET Entity CRUD, Constraints, CSV/XML Import & Export, Statistics, Solver Generation, Multi-Views, Allocations, and Lock/Unlock). VPS baseUrl ends at /fet because request paths already contain /api. Sign in before protected requests; replace resource IDs using the current projects/jobs lists. Metrics use internalBaseUrl through a PuTTY tunnel. Monitoring: https://group18atc-monitor.duckdns.org after DNS/setup.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://fet-server-3ke1.onrender.com",
+      "value": "https://group18atc.duckdns.org/fet",
       "type": "string"
     },
     {
       "key": "projectId",
-      "value": "full-university-ingestion",
+      "value": "small-quick-test",
       "type": "string"
     },
     {
@@ -22,11 +22,36 @@
     },
     {
       "key": "exampleId",
-      "value": "full-university-ingestion",
+      "value": "university-timetable",
       "type": "string"
     },
     {
       "key": "webhookId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "internalBaseUrl",
+      "value": "http://127.0.0.1:3100",
+      "type": "string"
+    },
+    {
+      "key": "authEmail",
+      "value": "admin@example.com",
+      "type": "string"
+    },
+    {
+      "key": "authPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
       "value": "",
       "type": "string"
     }
@@ -64,10 +89,25 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"Admin123!\"\n}"
+              "raw": "{\n  \"email\": \"{{authEmail}}\",\n  \"password\": \"{{authPassword}}\"\n}"
             },
             "url": "{{baseUrl}}/api/auth/login"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.accessToken) pm.collectionVariables.set(\"accessToken\", data.accessToken);",
+                  "  if (data.refreshToken) pm.collectionVariables.set(\"refreshToken\", data.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Get Current Session",
@@ -82,6 +122,30 @@
             "method": "POST",
             "url": "{{baseUrl}}/api/auth/logout"
           }
+        },
+        {
+          "name": "Get Current User (JWT or Cookie)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        },
+        {
+          "name": "Refresh Auth Tokens",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/auth/refresh",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"refreshToken\":\"{{refreshToken}}\"}"
+            }
+          }
         }
       ]
     },
@@ -92,7 +156,7 @@
           "name": "API Directory",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/"
+            "url": "{{baseUrl}}/api"
           }
         },
         {
@@ -120,13 +184,14 @@
           "name": "Prometheus Metrics",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/metrics"
+            "url": "{{internalBaseUrl}}/metrics",
+            "description": "Internal only: forward VPS 127.0.0.1:3100 through PuTTY. Public /fet/metrics intentionally returns 404."
           }
         }
       ]
     },
     {
-      "name": "Projects (Neon DB)",
+      "name": "Projects (PostgreSQL)",
       "item": [
         {
           "name": "List All Seeded & Custom Projects",
@@ -212,7 +277,7 @@
           }
         },
         {
-          "name": "Generate Timetable from Neon DB Project",
+          "name": "Generate Timetable from PostgreSQL Project",
           "event": [
             {
               "listen": "test",

@@ -3,15 +3,15 @@ info:
   title: FET Timetabling API Platform
   version: 2.0.0
   description: >-
-    Full-featured REST API and relational Neon PostgreSQL backend reverse-engineered
+    Full-featured REST API and self-hosted PostgreSQL backend reverse-engineered
     from FET (Free Timetabling Software) v7.14.0. Supports multi-project workspaces,
     complete FET entity CRUD, lossless storage of all 150+ time/space constraints,
     .fet XML & CSV import/export, pre-solve statistics, single/multi-variant solving,
     FET perspective views, and permanent time/space locking. Ready for Bruno OpenAPI V3 import.
 
 servers:
-  - url: https://fet-server-3ke1.onrender.com
-    description: Production Server (Render)
+  - url: https://group18atc.duckdns.org/fet
+    description: VPS gateway (paths below already include /api where needed)
   - url: http://localhost:3000
     description: Local Development Server
 
@@ -21,7 +21,7 @@ tags:
   - name: Auth
     description: JWT Bearer and cookie-backed RBAC authentication (register, login, refresh, me, session, logout)
   - name: Projects
-    description: Persistent Neon DB timetable workspaces, import/export (.fet/JSON/CSV), statistics, and solve triggers
+    description: Persistent PostgreSQL timetable workspaces, import/export (.fet/JSON/CSV), statistics, and solve triggers
   - name: FET Data CRUD
     description: Full CRUD for days, hours, buildings, rooms (real & virtual), subjects, activity tags, teachers, 3-level students, and activities
   - name: Constraints
@@ -39,6 +39,10 @@ paths:
       tags: [Health & Catalog]
       operationId: getApiDirectory
       summary: API Directory
+      servers:
+        - url: https://group18atc.duckdns.org/fet/api
+          description: JSON API directory, not the frontend homepage
+        - url: http://localhost:3000
       responses:
         "200":
           description: API version and route catalog
@@ -69,7 +73,7 @@ paths:
       tags: [Health & Catalog]
       operationId: getHealthReadiness
       summary: Deep Readiness Check
-      description: Verifies PostgreSQL (Neon verify-full TLS), Redis, Queue availability, and fet-cl binary execution. Reports processRole (api, worker, or all).
+      description: Verifies self-hosted PostgreSQL, Redis, queue availability, and fet-cl binary execution. Reports processRole (api, worker, or all). Available at /fet/health/ready through the VPS gateway.
       responses:
         "200":
           description: PostgreSQL, Redis, and fet-cl are up
@@ -93,6 +97,11 @@ paths:
       tags: [Health & Catalog]
       operationId: getPrometheusMetrics
       summary: Prometheus Operational & Solver Metrics
+      description: Internal endpoint. The public /fet/metrics route intentionally returns 404. Use a PuTTY tunnel to the API loopback port for local inspection.
+      servers:
+        - url: http://127.0.0.1:3100
+          description: VPS loopback or forwarded PuTTY port
+        - url: http://localhost:3000
       responses:
         "200":
           description: Prometheus exposition text payload
@@ -314,7 +323,7 @@ paths:
               comments: New academic term workspace
       responses:
         "201":
-          description: Project created in Neon DB
+          description: Project created in PostgreSQL
           content:
             application/json:
               schema:
@@ -332,7 +341,7 @@ paths:
     post:
       tags: [Projects]
       operationId: importFetIntoProject
-      summary: Import .fet XML Directly into Neon DB
+      summary: Import .fet XML Directly into PostgreSQL
       parameters:
         - name: slug
           in: query
@@ -366,7 +375,7 @@ paths:
                   type: string
       responses:
         "201":
-          description: Project and all FET entities/constraints imported into Neon DB
+          description: Project and all FET entities/constraints imported into PostgreSQL
           content:
             application/json:
               schema:
@@ -624,7 +633,7 @@ paths:
     post:
       tags: [Projects]
       operationId: generateProjectTimetable
-      summary: Generate Single or Multiple Timetable Variants from Neon DB
+      summary: Generate Single or Multiple Timetable Variants from PostgreSQL
       parameters:
         - $ref: "#/components/parameters/ProjectIdParam"
       requestBody:
@@ -2211,7 +2220,7 @@ paths:
     get:
       tags: [Jobs & Views]
       operationId: getJobAllocations
-      summary: Query Normalized Solved Placements from Neon DB
+      summary: Query Normalized Solved Placements from PostgreSQL
       parameters:
         - $ref: "#/components/parameters/JobIdParam"
         - name: day
