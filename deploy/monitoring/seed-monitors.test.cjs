@@ -58,3 +58,13 @@ test('seed requires a 2FA code when enabled', async () => {
   await assert.rejects(seedMonitors(socket, {}, [preset]), /2FA/);
   assert.equal(socket.added.length, 0);
 });
+
+test('only the short-lived Woodpecker IP certificate suppresses expiry notices', async () => {
+  const presets = require('./monitors.json');
+  const socket = new Kuma();
+  await seedMonitors(socket, {}, presets, () => {});
+  for (const monitor of socket.added) {
+    assert.equal(monitor.ignoreTls, false);
+    assert.equal(monitor.expiryNotification, monitor.url !== 'https://161.97.151.84/healthz');
+  }
+});

@@ -106,6 +106,40 @@ test notification. Select it on all five monitors; seeding creates no external
 notification credentials. Enable 2FA for the administrator. Leave any public
 status page uncreated unless you want to share service availability publicly.
 
+
+## Woodpecker short-lived IP certificate alerts
+
+Woodpecker uses a publicly trusted Let's Encrypt IP certificate. IP certificates
+use the `shortlived` profile and last 160 hours (about six days). Caddy renews
+them automatically. Kuma's ordinary certificate-expiry day thresholds can
+therefore send an alert immediately after issuance or renewal.
+
+For the existing monitor, sign in to
+https://group18atc-monitor.duckdns.org/, open **Woodpecker server health**,
+select **Edit**, and uncheck **Certificate Expiry Notification**. Keep
+**Ignore TLS/SSL error for HTTPS websites** unchecked, the HTTPS health URL,
+HTTP 204 acceptance, and its notification channel enabled. Save the monitor.
+An expired or invalid certificate will still result in a failed health check
+and a down alert after the configured retries. Other monitors retain their
+certificate-expiry notifications. The monitor seeder preserves existing settings,
+so this one-time edit is needed for an already installed Kuma instance.
+
+Verify certificate validity and renewal from PuTTY:
+
+```bash
+curl -fsS -o /dev/null -w 'Woodpecker HTTP %{http_code}\n' https://161.97.151.84/healthz
+openssl s_client -connect 161.97.151.84:443 -verify_ip 161.97.151.84 \
+  -verify_return_error </dev/null 2>/dev/null | openssl x509 -noout -issuer -dates
+docker logs --since 72h de_solver-caddy-1 2>&1 | grep -Ei 'renew|certificate|acme' | tail -n 60
+```
+
+Expect HTTP 204 and a valid certificate. If the certificate approaches expiry
+without renewal, investigate Caddy's ACME logs and TCP 80/443 reachability.
+Keep the existing TLS volume and `shortlived` profile.
+
+References: [IP certificate lifetime](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+and [Caddy automatic renewal](https://caddyserver.com/docs/automatic-https).
+
 ## Routine operations and backup
 
 ```bash
