@@ -27,6 +27,7 @@
     "name": "Woodpecker server health",
     "type": "http",
     "url": "https://161.97.151.84/healthz",
-    "accepted_statuscodes": ["204"]
+    "accepted_statuscodes": ["204"],
+    "expiryNotification": false
   }
 ]
