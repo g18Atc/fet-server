@@ -1005,6 +1005,10 @@ app.get(
       return res.status(404).json({ error: 'Job not found' });
     }
 
+    if (record.status === 'RUNNING') {
+      const progress = await getLatestJobProgress(parsedId.data);
+      if (progress?.status === 'RUNNING') return res.json({...record, ...progress, progress});
+    }
     return res.json(record);
   })
 );
