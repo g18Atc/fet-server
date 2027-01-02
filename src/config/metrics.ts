@@ -25,7 +25,7 @@ export function recordHttpRequest(method: string, statusCode: number): void {
 export function recordSolveOutcome(
   status: 'DONE' | 'TIMEOUT' | 'FAILED' | 'CANCELLED',
   durationSeconds: number,
-  softConflictWeight?: number
+  softConflictWeight?: number | null
 ): void {
   jobOutcomeCounters[status] = (jobOutcomeCounters[status] ?? 0) + 1;
   if (Number.isFinite(durationSeconds) && durationSeconds >= 0) {
