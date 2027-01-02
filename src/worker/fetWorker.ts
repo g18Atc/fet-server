@@ -38,6 +38,7 @@ import {
 import { publishJobEvent } from './jobProgressBus';
 import { createSolverProgressTracker } from './solverProgress';
 import { cancellationKey } from './cancellation';
+import { validatePlacements } from './validatePlacements';
 
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
@@ -291,6 +292,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
 
         const activitiesXml = await fs.readFile(activitiesXmlPath, 'utf-8');
         const rawSlots = parseActivitiesXml(activitiesXml);
+        const placements = validatePlacements(rawSlots, importedInput);
+        if (!placements.complete) {
+          throw new FetJobTimeoutError('Solver output is incomplete or contains invalid placements');
+        }
 
         let softConflictsTxt: string | null = null;
         if (softConflictsPath) {
