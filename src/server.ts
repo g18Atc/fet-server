@@ -1,3 +1,4 @@
+import { promotionProblem } from './worker/promotionValidation';
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -1523,6 +1524,17 @@ app.post(
     }
 
     const promotedAt = await withTransaction(async (client) => {
+      // Serialize promotions for the project and re-read the candidate under lock.
+      await client.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [job.project_id]);
+      const locked = await client.query(
+        'SELECT status, project_id, result FROM timetable_jobs WHERE id = $1 FOR UPDATE', [jobId]
+      );
+      const candidate = locked.rows[0];
+      if (!candidate || candidate.project_id !== job.project_id || candidate.status !== 'DONE') {
+        return { problem: 'The candidate changed. Refresh and try again.' };
+      }
+      const problem = promotionProblem(candidate.result);
+      if (problem) return { problem };
       await client.query(
         `UPDATE timetable_jobs SET is_active = FALSE WHERE project_id = $1 AND is_active = TRUE AND id <> $2`,
         [job.project_id, job.id]
@@ -1531,14 +1543,16 @@ app.post(
         `UPDATE timetable_jobs SET is_active = TRUE, promoted_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING promoted_at`,
         [job.id]
       );
-      return updated.rows[0]?.promoted_at ?? new Date();
+      return { date: updated.rows[0]?.promoted_at ?? new Date() };
     });
+    if ('problem' in promotedAt) return res.status(409).json({ code: 'INVALID_TIMETABLE', error: promotedAt.problem });
+    const promotionDate = promotedAt.date;
 
     return res.json({
       projectId: job.project_id,
       activeJobId: job.id,
       ...(body.variantIndex !== undefined ? { activeVariantIndex: body.variantIndex } : {}),
-      promotedAt: promotedAt instanceof Date ? promotedAt.toISOString() : String(promotedAt),
+      promotedAt: promotionDate instanceof Date ? promotionDate.toISOString() : String(promotionDate),
     });
   })
 );
