@@ -36,14 +36,19 @@ import { asyncHandler, enqueueJob, parseBody, parseUuidParam } from './utils';
 export const projectsRouter = Router();
 
 const CreateEmptyProjectSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1).optional(),
+  institutionName: z.string().trim().min(1).optional(),
   slug: z.string().min(1).optional(),
   mode: FetModeSchema.default('Official'),
   comments: z.string().default(''),
+}).refine((data) => Boolean(data.name || data.institutionName), {
+  message: 'Project name is required',
+  path: ['name'],
 });
 
 const UpdateProjectSchema = z.object({
-  name: z.string().min(1).optional(),
+  name: z.string().trim().min(1).optional(),
+  institutionName: z.string().trim().min(1).optional(),
   mode: FetModeSchema.optional(),
   comments: z.string().optional(),
 });
@@ -173,8 +178,9 @@ projectsRouter.post(
       return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     }
 
+    const projectName = (parsed.data.name ?? parsed.data.institutionName)!;
     const id = randomUUID();
-    const baseSlug = slugify(parsed.data.slug ?? parsed.data.name);
+    const baseSlug = slugify(parsed.data.slug ?? projectName);
     const existing = await pool.query(`SELECT id FROM projects WHERE slug = $1`, [baseSlug]);
     const finalSlug = existing.rows.length > 0 ? `${baseSlug}-${id.slice(0, 6)}` : baseSlug;
 
@@ -185,7 +191,7 @@ projectsRouter.post(
       [
         id,
         finalSlug,
-        parsed.data.name,
+        projectName,
         parsed.data.mode,
         parsed.data.comments,
         req.user?.organizationId ?? null,
@@ -385,6 +391,7 @@ projectsRouter.patch(
       return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     }
 
+    const resolvedName = parsed.data.name ?? parsed.data.institutionName ?? null;
     const { rows } = await pool.query(
       `UPDATE projects
        SET name = COALESCE($1, name),
@@ -393,7 +400,7 @@ projectsRouter.patch(
            updated_at = NOW()
        WHERE id = $4
        RETURNING *`,
-      [parsed.data.name ?? null, parsed.data.mode ?? null, parsed.data.comments ?? null, project.id]
+      [resolvedName, parsed.data.mode ?? null, parsed.data.comments ?? null, project.id]
     );
 
     return res.json(mapProjectRow(rows[0]));

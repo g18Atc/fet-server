@@ -5,6 +5,11 @@ import { z } from 'zod';
 import { pool } from '../config/db';
 import { authorize, Roles } from '../middleware/auth';
 import {
+  CalendarConflictError,
+  parseCalendarPutBody,
+  replaceProjectCalendarSegment,
+} from '../services/calendarService';
+import {
   mapActivityRow,
   mapActivityTagRow,
   mapNamedCodeRow,
@@ -54,20 +59,6 @@ function parsePaginationQuery(req: Request, res: Response) {
     search: parsed.data.search,
   };
 }
-
-const OrderedNamesSchema = z.object({
-  items: z
-    .array(
-      z.union([
-        z.string().min(1),
-        z.object({
-          name: z.string().min(1),
-          longName: z.string().optional(),
-        }),
-      ])
-    )
-    .min(1),
-});
 
 const NamedCodeBodySchema = z.object({
   name: z.string().min(1),
@@ -296,48 +287,30 @@ function registerOrderedListRoutes(
       const project = await requireProject(req, res);
       if (!project) return;
 
-      const body = parseBody(OrderedNamesSchema, req.body, res);
-      if (!body) return;
+      const parsed = parseCalendarPutBody(segment, req.body);
+      if (!parsed.ok) {
+        return res.status(parsed.status).json({
+          error: parsed.error,
+          ...(parsed.details ? { details: parsed.details } : {}),
+        });
+      }
 
-      const created = await withTransaction(async (client) => {
-        await client.query(
-          `DELETE FROM ${table} WHERE project_id = $1`,
-          [project.id]
+      try {
+        const created = await withTransaction((client) =>
+          replaceProjectCalendarSegment(client, project.id, segment, table, parsed.items)
         );
 
-        const inserted = [];
-
-        for (let i = 0; i < body.items.length; i++) {
-          const item = body.items[i];
-          const name = typeof item === 'string' ? item : item.name;
-          const longName =
-            typeof item === 'string' ? '' : item.longName ?? '';
-          const id = randomUUID();
-
-          await client.query(
-            `INSERT INTO ${table}
-             (id, project_id, sort_order, name, long_name)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [id, project.id, i, name, longName]
-          );
-
-          inserted.push({
-            id,
-            projectId: project.id,
-            sortOrder: i,
-            name,
-            longName,
-          });
+        return res.json({
+          projectId: project.id,
+          count: created.length,
+          [segment]: created,
+        });
+      } catch (err) {
+        if (err instanceof CalendarConflictError) {
+          return res.status(err.status).json({ error: err.message });
         }
-
-        return inserted;
-      });
-
-      return res.json({
-        projectId: project.id,
-        count: created.length,
-        [segment]: created,
-      });
+        throw err;
+      }
     })
   );
 }
