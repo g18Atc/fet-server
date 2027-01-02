@@ -22,8 +22,8 @@ export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
+import { buildEnrichedTimetable, parseActivitiesXml, parseSoftConflictsTxt } from '../xml/fetParser';
 import { assertFetReferences } from '../xml/fetReferences';
-import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -411,7 +411,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
             jobLog.warn({ error: parseErr.message }, 'highest_stage_snapshot_parse_failed');
           }
 
+          const { softConflictsPath } = await findOutputFiles(outputDir).catch(() => ({ softConflictsPath: null }));
+          const reportText = softConflictsPath ? await fs.readFile(softConflictsPath, 'utf-8').catch(() => '') : '';
           const partialPayload = {
+            softConflicts: parseSoftConflictsTxt(reportText),
             partialSchedule: recovery?.partialSchedule ?? null,
             unplacedActivityIds: recovery?.unplacedActivityIds ?? [],
             unplacedActivities: recovery?.unplacedActivities ?? [],

@@ -25,7 +25,11 @@ export interface ScheduledSlot {
 }
 
 export interface SoftConflictsReport {
-  totalWeight: number;
+  totalWeight: number | null;
+  totalConflicts: number | null;
+  brokenConstraintCount: number | null;
+  violations: { text: string; severity: 'hard' | 'soft' | 'unknown'; weight: number | null; activityIds: number[] }[];
+  raw: string;
   lines: string[];
 }
 
@@ -43,7 +47,7 @@ export interface EnrichedTimetableResult {
     totalTeachers: number;
     totalStudentSets: number;
     totalRoomsUsed: number;
-    softConflictWeight: number;
+    softConflictWeight: number | null;
   };
 }
 
@@ -68,22 +72,39 @@ export function parseActivitiesXml(xmlContent: string): ScheduledSlot[] {
   });
 }
 
-export function parseSoftConflictsTxt(txtContent: string): SoftConflictsReport {
-  const lines = txtContent
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-
-  let totalWeight = 0;
+export function parseSoftConflictsTxt(txtContent: string, complete = false): SoftConflictsReport {
+  const lines = txtContent.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  let totalWeight: number | null = null;
+  let totalConflicts: number | null = null;
+  let brokenConstraintCount: number | null = null;
+  const violations: SoftConflictsReport['violations'] = [];
   for (const line of lines) {
-    const match = line.match(/Total\s+soft\s+conflicts\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
-    if (match) {
-      totalWeight = Number(match[1]);
-      break;
-    }
+    const numeric = '([0-9][0-9,]*(?:\\.[0-9]+)?)';
+    const soft = line.match(new RegExp('^Total\\s+soft\\s+conflicts\\s*[:=]\\s*' + numeric, 'i'));
+    const total = line.match(new RegExp('^Total\\s+conflicts\\s*[:=]\\s*' + numeric, 'i'));
+    const count = line.match(/^Number\s+of\s+broken\s+constraints\s*[:=]\s*(\d+)/i);
+    const number = (value: string) => Number(value.replace(/,/g, ''));
+    if (soft) { totalWeight = number(soft[1]); continue; }
+    if (total) { totalConflicts = number(total[1]); continue; }
+    if (count) { brokenConstraintCount = Number(count[1]); continue; }
+    if (!/\b(?:is|are) broken\b|\bnot allocated\b|\bunallocated\b|\bincreases? (?:the )?total conflicts\b/i.test(line)) continue;
+    const weightMatch = line.match(/(?:increases? (?:the )?total conflicts by|weight(?: percentage)?\s*[:=])\s*([0-9.]+)/i);
+    const percent = line.match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+    const hard = /not allocated|unallocated|compulsory|\bhard\b/i.test(line) || Number(percent?.[1]) === 100;
+    const severity = hard ? 'hard' : percent || /\bsoft\b/i.test(line) ? 'soft' : 'unknown';
+    const activityIds = [...line.matchAll(/activity(?:\s+id)?\s*[:=#]?\s*(\d+)/gi)].map(m => Number(m[1]));
+    violations.push({ text: line, severity, weight: weightMatch ? Number(weightMatch[1]) : null, activityIds });
   }
-
-  return { totalWeight, lines };
+  // FET's total includes compulsory penalties. Only infer a soft total when
+  // every reported violation is explicitly classified as soft.
+  if (totalWeight === null && totalConflicts !== null && brokenConstraintCount !== null &&
+      violations.length === brokenConstraintCount && violations.every(v => v.severity === 'soft')) {
+    totalWeight = totalConflicts;
+  }
+  if (totalWeight === null && complete && totalConflicts !== null &&
+      !violations.some(v => v.severity === 'hard')) totalWeight = totalConflicts;
+  if (violations.some(v => v.severity === 'hard')) totalWeight = null;
+  return { totalWeight, totalConflicts, brokenConstraintCount, violations, raw: txtContent, lines };
 }
 
 export function buildEnrichedTimetable(
@@ -147,9 +168,13 @@ export function buildEnrichedTimetable(
     (byDay[slot.day] ??= []).push(slot);
   }
 
+  const placed = new Set(rawSlots.filter(s => s.day && s.hour &&
+    dayOrder.has(s.day) && hourOrder.has(s.hour)).map(s => s.activityId));
+  const complete = !!importedInput && importedInput.activities
+    .filter(a => a.active !== false).every(a => placed.has(a.id));
   const softConflicts = softConflictsTxt
-    ? parseSoftConflictsTxt(softConflictsTxt)
-    : { totalWeight: 0, lines: [] };
+    ? parseSoftConflictsTxt(softConflictsTxt, complete)
+    : parseSoftConflictsTxt('');
 
   const assignedRoomsCount = Object.keys(byRoom).filter((r) => r !== 'UNASSIGNED').length;
 
