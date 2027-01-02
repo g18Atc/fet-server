@@ -629,10 +629,20 @@ projectsRouter.get(
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
     const { rows } = await pool.query(
-      `SELECT id, status, error, time_limit_seconds, soft_conflict_weight, is_locked, created_at, updated_at
-       FROM timetable_jobs
-       WHERE project_id = $1
-       ORDER BY created_at DESC
+      `SELECT j.id, j.status, j.error, j.time_limit_seconds, j.soft_conflict_weight,
+              j.is_locked, j.is_active, j.promoted_at, j.created_at, j.updated_at,
+              COALESCE(a.rooms_used, 0)::int AS rooms_used,
+              COALESCE(a.placed_activities, 0)::int AS placed_activities
+       FROM timetable_jobs j
+       LEFT JOIN (
+         SELECT job_id,
+                COUNT(DISTINCT NULLIF(TRIM(room_name), ''))::int AS rooms_used,
+                COUNT(*)::int AS placed_activities
+         FROM timetable_allocations
+         GROUP BY job_id
+       ) a ON a.job_id = j.id
+       WHERE j.project_id = $1
+       ORDER BY j.created_at DESC
        LIMIT 50`,
       [project.id]
     );
@@ -647,6 +657,10 @@ projectsRouter.get(
         timeLimitSeconds: r.time_limit_seconds,
         softConflictWeight: r.soft_conflict_weight !== null ? Number(r.soft_conflict_weight) : null,
         isLocked: r.is_locked,
+        isActive: Boolean(r.is_active),
+        promotedAt: r.promoted_at ?? null,
+        roomsUsed: Number(r.rooms_used ?? 0),
+        placedActivities: Number(r.placed_activities ?? 0),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
       })),
@@ -750,10 +764,10 @@ projectsRouter.get(
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
     const { rows } = await pool.query(
-      `SELECT id, status, result, soft_conflict_weight, is_locked, created_at, updated_at
+      `SELECT id, status, result, soft_conflict_weight, is_locked, is_active, promoted_at, created_at, updated_at
        FROM timetable_jobs
        WHERE project_id = $1 AND status = 'DONE'
-       ORDER BY updated_at DESC
+       ORDER BY is_active DESC, promoted_at DESC NULLS LAST, updated_at DESC
        LIMIT 1`,
       [project.id]
     );
@@ -769,6 +783,8 @@ projectsRouter.get(
       jobId: row.id,
       status: row.status,
       isLocked: row.is_locked,
+      isActive: Boolean(row.is_active),
+      promotedAt: row.promoted_at ?? null,
       softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
       result: row.result,
       createdAt: row.created_at,
