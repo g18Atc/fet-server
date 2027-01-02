@@ -1159,7 +1159,7 @@ export async function exportProjectCsv(projectId: string, entity: string): Promi
          AND j.id = (
            SELECT id FROM timetable_jobs
            WHERE project_id = $1 AND status = 'DONE'
-           ORDER BY updated_at DESC LIMIT 1
+           ORDER BY is_active DESC, promoted_at DESC NULLS LAST, updated_at DESC LIMIT 1
          )
          ORDER BY a.day_name, a.hour_name, a.fet_activity_id`,
         [projectId]

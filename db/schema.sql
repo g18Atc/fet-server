@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS timetable_jobs (
   time_limit_seconds INT,
   soft_conflict_weight NUMERIC(10,2),
   is_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active BOOLEAN NOT NULL DEFAULT FALSE,
+  promoted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -195,6 +197,7 @@ CREATE INDEX IF NOT EXISTS idx_activities_proj ON activities (project_id, fet_ac
 CREATE INDEX IF NOT EXISTS idx_constraints_proj ON constraints (project_id, category, constraint_type);
 CREATE INDEX IF NOT EXISTS idx_timetable_jobs_created_at ON timetable_jobs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_timetable_jobs_project ON timetable_jobs (project_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_timetable_jobs_active_project ON timetable_jobs (project_id) WHERE is_active = TRUE AND project_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_allocations_job ON timetable_allocations (job_id, day_name, hour_name);
 
 CREATE INDEX IF NOT EXISTS idx_activities_teachers_gin
