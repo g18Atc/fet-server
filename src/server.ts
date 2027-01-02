@@ -812,6 +812,7 @@ async function fetchJobRecord(jobId: string) {
     error: row.error as string | null,
     softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
     isLocked: Boolean(row.is_locked),
+    ...(resultObj?.recoverySnapshots !== undefined ? { recoverySnapshots: resultObj.recoverySnapshots as Record<string, unknown>, selectedSnapshot: resultObj.selectedSnapshot as string | null } : {}),
     ...(resultObj?.partialSchedule !== undefined
       ? { partialSchedule: resultObj.partialSchedule }
       : {}),
@@ -890,6 +891,7 @@ function buildStreamSnapshotFromRecord(
     updatedAt: new Date(updatedMs).toISOString(),
     softConflictWeight: 'softConflictWeight' in record ? record.softConflictWeight : null,
     error: record.error ?? null,
+    ...(resultObj?.recoverySnapshots !== undefined ? { recoverySnapshots: resultObj.recoverySnapshots as Record<string, unknown>, selectedSnapshot: resultObj.selectedSnapshot as string | null } : {}),
     ...(resultObj?.partialSchedule !== undefined
       ? { partialSchedule: resultObj.partialSchedule as SolverProgressEvent['partialSchedule'] }
       : {}),
@@ -2127,3 +2129,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
+

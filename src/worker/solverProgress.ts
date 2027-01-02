@@ -60,6 +60,8 @@ export interface SolverProgressEvent {
   error?: string | null;
   log?: SolverLogEntry;
   logs?: SolverLogEntry[];
+  recoverySnapshots?: Record<string, unknown>;
+  selectedSnapshot?: string | null;
   partialSchedule?: PartialScheduleSnapshot | null;
   unplacedActivityIds?: number[];
   unplacedActivities?: UnplacedActivityDiagnostic[];
