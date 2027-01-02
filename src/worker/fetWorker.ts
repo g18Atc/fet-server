@@ -1,3 +1,4 @@
+import { recoverAvailableSnapshots } from './recoverySnapshots';
 import { Worker, Job } from 'bullmq';
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
@@ -401,22 +402,15 @@ export function startFetWorker(options?: { concurrency?: number }) {
         jobLog.warn({ status, durationSec, error: errorMessage }, 'fet_job_ended_unsuccessful');
         const state = tracker.getState();
 
-        if (isTimeout) {
-          let recovery = null;
-          try {
-            const highestStageFile = await findHighestStageTimetableFile(outputDir);
-            if (highestStageFile) {
-              const xml = await fs.readFile(highestStageFile, 'utf-8');
-              recovery = parseHighestStageSnapshot(xml, importedInput, state.highestStage);
-            }
-          } catch (parseErr: any) {
-            jobLog.warn({ error: parseErr.message }, 'highest_stage_snapshot_parse_failed');
-          }
-
+        if (isTimeout || isCancelled) {
+          const snapshots = await recoverAvailableSnapshots(outputDir, importedInput);
+          const recovery = snapshots.highest ?? snapshots.current;
           const { softConflictsPath } = await findOutputFiles(outputDir).catch(() => ({ softConflictsPath: null }));
           const reportText = softConflictsPath ? await fs.readFile(softConflictsPath, 'utf-8').catch(() => '') : '';
           const partialPayload = {
             softConflicts: parseSoftConflictsTxt(reportText),
+            recoverySnapshots: snapshots,
+            selectedSnapshot: recovery?.choice ?? null,
             partialSchedule: recovery?.partialSchedule ?? null,
             unplacedActivityIds: recovery?.unplacedActivityIds ?? [],
             unplacedActivities: recovery?.unplacedActivities ?? [],
@@ -425,37 +419,24 @@ export function startFetWorker(options?: { concurrency?: number }) {
             totalActivities: recovery?.totalActivities ?? totalActivities,
             logs: state.logs,
           };
-
           await pool.query(
-            `UPDATE timetable_jobs
-             SET status = 'TIMEOUT',
-                 result = $1,
-                 error = $2,
-                 updated_at = NOW()
-             WHERE id = $3`,
-            [JSON.stringify(partialPayload), errorMessage, jobId]
+            `UPDATE timetable_jobs SET status = $1, result = $2, error = $3,
+             updated_at = NOW() WHERE id = $4`,
+            [status, JSON.stringify(partialPayload), errorMessage, jobId]
           );
-
-          await publishJobEvent(
-            jobId,
-            tracker.snapshot('TIMEOUT', {
-              type: 'timeout',
-              error: errorMessage,
-              ...partialPayload,
-            })
-          );
+          if (projectId && recovery) {
+            await persistSolvedAllocations(jobId, projectId, recovery.partialSchedule.allocations as import('../xml/fetParser').ScheduledSlot[])
+              .catch((err) => jobLog.warn({error: String(err)}, 'partial_allocation_persist_failed'));
+          }
+          await publishJobEvent(jobId, tracker.snapshot(status, {
+            type: isTimeout ? 'timeout' : 'status', error: errorMessage, ...partialPayload,
+          }));
         } else {
           await pool.query(
             `UPDATE timetable_jobs SET status = $1, error = $2, updated_at = NOW() WHERE id = $3`,
             [status, errorMessage, jobId]
           );
-          await publishJobEvent(
-            jobId,
-            tracker.snapshot(status, {
-              type: status === 'CANCELLED' ? 'status' : 'error',
-              error: errorMessage,
-            })
-          );
+          await publishJobEvent(jobId, tracker.snapshot(status, { type: 'error', error: errorMessage }));
         }
         if (projectId && !isCancelled) {
           dispatchProjectWebhooks(projectId, 'job.failed', {
