@@ -1,3 +1,4 @@
+import { GENERATION_LIMITS, candidateValidation } from '../services/generationLimits';
 import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -34,6 +35,7 @@ import { FetModeSchema, RandomSeedSchema, TimetablePayloadSchema } from '../xml/
 import { asyncHandler, enqueueJob, parseBody, parseUuidParam } from './utils';
 
 export const projectsRouter = Router();
+projectsRouter.get('/api/solver/capabilities', (_req, res) => res.json({ limits: GENERATION_LIMITS }));
 
 const CreateEmptyProjectSchema = z.object({
   name: z.string().min(1),
@@ -49,8 +51,8 @@ const UpdateProjectSchema = z.object({
 });
 
 const GenerateProjectSchema = z.object({
-  timeLimitSeconds: z.number().int().min(5).max(600).default(60),
-  variants: z.number().int().min(1).max(10).default(1),
+  timeLimitSeconds: z.number().int().min(GENERATION_LIMITS.minTimeLimitSeconds).max(GENERATION_LIMITS.maxTimeLimitSeconds).default(60),
+  variants: z.number().int().min(GENERATION_LIMITS.minVariants).max(GENERATION_LIMITS.maxVariants).default(1),
   selectionMode: z.enum(['all', 'best']).default('all'),
   solver: z.enum(['fet-cl']).default('fet-cl'),
   randomSeed: RandomSeedSchema.optional(),
@@ -629,7 +631,7 @@ projectsRouter.get(
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
     const { rows } = await pool.query(
-      `SELECT j.id, j.status, j.error, j.time_limit_seconds, j.soft_conflict_weight,
+      `SELECT j.id, j.status, j.error, j.result, j.time_limit_seconds, j.soft_conflict_weight,
               j.is_locked, j.is_active, j.promoted_at, j.created_at, j.updated_at,
               COALESCE(a.rooms_used, 0)::int AS rooms_used,
               COALESCE(a.placed_activities, 0)::int AS placed_activities
@@ -659,6 +661,7 @@ projectsRouter.get(
         isLocked: r.is_locked,
         isActive: Boolean(r.is_active),
         promotedAt: r.promoted_at ?? null,
+        ...candidateValidation(r.result),
         roomsUsed: Number(r.rooms_used ?? 0),
         placedActivities: Number(r.placed_activities ?? 0),
         createdAt: r.created_at,
