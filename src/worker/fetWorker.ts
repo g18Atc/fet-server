@@ -24,8 +24,8 @@ export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
+import { buildEnrichedTimetable, parseActivitiesXml, parseSoftConflictsTxt } from '../xml/fetParser';
 import { assertFetReferences } from '../xml/fetReferences';
-import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -414,7 +414,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
           const snapshots = await recoverAvailableSnapshots(outputDir, importedInput);
           const choice: 'current' | 'highest' = err?.cause instanceof FetJobCancelledError ? err.cause.recoveryChoice : 'highest';
           const recovery = snapshots[choice] ?? snapshots.highest ?? snapshots.current;
+          const { softConflictsPath } = await findOutputFiles(outputDir).catch(() => ({ softConflictsPath: null }));
+          const reportText = softConflictsPath ? await fs.readFile(softConflictsPath, 'utf-8').catch(() => '') : '';
           const partialPayload = {
+            softConflicts: parseSoftConflictsTxt(reportText),
             recoverySnapshots: snapshots,
             selectedSnapshot: recovery?.choice ?? null,
             partialSchedule: recovery?.partialSchedule ?? null,
@@ -430,6 +433,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
              updated_at = NOW() WHERE id = $4`,
             [status, JSON.stringify(partialPayload), errorMessage, jobId]
           );
+          if (projectId && recovery) {
+            await persistSolvedAllocations(jobId, projectId, recovery.partialSchedule.allocations as import('../xml/fetParser').ScheduledSlot[])
+              .catch((err) => jobLog.warn({error: String(err)}, 'partial_allocation_persist_failed'));
+          }
           await publishJobEvent(jobId, tracker.snapshot(status, {
             type: isTimeout ? 'timeout' : 'status', error: errorMessage, ...partialPayload,
           }));

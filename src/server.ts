@@ -1183,7 +1183,7 @@ app.get(
       return res.json({
         jobId: record.jobId,
         viewType,
-        softConflicts: record.result.softConflicts ?? { totalWeight: 0, lines: [] },
+        softConflicts: record.result.softConflicts ?? { totalWeight: null, totalConflicts: null, brokenConstraintCount: null, violations: [], raw: '', lines: [] },
         summary: record.result.summary ?? null,
       });
     }
