@@ -23,6 +23,7 @@ import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
 import { buildEnrichedTimetable, parseActivitiesXml, parseSoftConflictsTxt } from '../xml/fetParser';
+import { assertFetReferences } from '../xml/fetReferences';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -38,6 +39,7 @@ import {
 import { publishJobEvent } from './jobProgressBus';
 import { createSolverProgressTracker } from './solverProgress';
 import { cancellationKey } from './cancellation';
+import { validatePlacements } from './validatePlacements';
 
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
@@ -257,8 +259,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
       let importedInput: ImportedFetDocument | null = null;
       try {
         importedInput = parseFetInputXml(rawXml);
-      } catch {
-        // Non-fatal: continue even if input metadata couldn't be parsed upfront
+      } catch (err) {
+        jobLog.warn({ error: String(err) }, 'input_metadata_parse_failed');
       }
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
@@ -272,6 +274,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
           [jobId]
         );
         await publishJobEvent(jobId, tracker.snapshot('RUNNING', { type: 'status' }));
+        if (!importedInput) throw new Error('Invalid FET input XML');
+        assertFetReferences(importedInput);
         await fs.mkdir(outputDir, { recursive: true });
         await fs.writeFile(inputFile, rawXml, 'utf-8');
 
@@ -291,6 +295,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
 
         const activitiesXml = await fs.readFile(activitiesXmlPath, 'utf-8');
         const rawSlots = parseActivitiesXml(activitiesXml);
+        const placements = validatePlacements(rawSlots, importedInput);
+        if (!placements.complete) {
+          throw new FetJobTimeoutError('Solver output is incomplete or contains invalid placements');
+        }
 
         let softConflictsTxt: string | null = null;
         if (softConflictsPath) {

@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { validatePlacements } from './validatePlacements';
 import type { ImportedFetDocument } from '../xml/fetImporter';
 import { buildEnrichedTimetable, parseActivitiesXml, type ScheduledSlot } from '../xml/fetParser';
 import type {
@@ -68,7 +69,7 @@ export function computeUnplacedDiagnostics(
     return { unplacedActivityIds: [], unplacedActivities: [] };
   }
 
-  const placedIds = new Set<number>(placedSlots.map((slot) => Number(slot.activityId)));
+  const placedIds = new Set<number>(validatePlacements(placedSlots, importedInput).valid.map(slot => slot.activityId));
   const unplaced = importedInput.activities
     .filter((activity) => activity.active !== false && !placedIds.has(activity.id))
     .sort((a, b) => a.id - b.id);
@@ -99,7 +100,8 @@ export function parseHighestStageSnapshot(
   fallbackStage = 0
 ): HighestStageRecovery {
   const rawSlots = parseActivitiesXml(xmlContent);
-  const enriched = buildEnrichedTimetable(rawSlots, importedInput, null);
+  const validSlots = importedInput ? validatePlacements(rawSlots, importedInput).valid : [];
+  const enriched = buildEnrichedTimetable(validSlots, importedInput, null);
   const { unplacedActivityIds, unplacedActivities } = computeUnplacedDiagnostics(
     importedInput,
     enriched.schedule
