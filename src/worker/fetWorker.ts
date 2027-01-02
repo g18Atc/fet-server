@@ -1,3 +1,4 @@
+import { controlKey, decodeStopChoice } from './solverControl';
 import { recoverAvailableSnapshots } from './recoverySnapshots';
 import { Worker, Job } from 'bullmq';
 import { spawn } from 'child_process';
@@ -125,12 +126,21 @@ function runFetBinary(
     let logs = '';
     const active = trackActiveFetProcess(jobId, child);
     let checkingCancellation = false;
+    let controlState: 'running' | 'paused' = 'running';
     const checkCancellation = async () => {
       if (checkingCancellation || !isRedisReady()) return;
       checkingCancellation = true;
       try {
         const requested = await withTimeout(redis.get(cancellationKey(jobId)), 1500, 'Read cancellation');
-        if (requested) active.terminate(new FetJobCancelledError(jobId));
+        if (requested) {
+          active.terminate(new FetJobCancelledError(jobId, decodeStopChoice(requested)));
+          return;
+        }
+        const desired = await withTimeout(redis.get(controlKey(jobId)), 1500, 'Read solver control');
+        if (process.platform !== 'win32' && !active.reason) {
+          if (desired === 'paused' && controlState === 'running' && child.kill('SIGSTOP')) controlState = 'paused';
+          if (desired === 'running' && controlState === 'paused' && child.kill('SIGCONT')) controlState = 'running';
+        }
       } catch {
         // Retry on the next tick if Redis temporarily disconnects.
       } finally {
@@ -145,7 +155,7 @@ function runFetBinary(
 
     const progressTimer = tracker
       ? setInterval(() => {
-          void publishJobEvent(jobId, tracker.snapshot('RUNNING'));
+          void publishJobEvent(jobId, tracker.snapshot('RUNNING', { controlState }));
         }, PROGRESS_PUBLISH_INTERVAL_MS)
       : null;
 
@@ -402,7 +412,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
 
         if (isTimeout || isCancelled) {
           const snapshots = await recoverAvailableSnapshots(outputDir, importedInput);
-          const recovery = snapshots.highest ?? snapshots.current;
+          const choice: 'current' | 'highest' = err?.cause instanceof FetJobCancelledError ? err.cause.recoveryChoice : 'highest';
+          const recovery = snapshots[choice] ?? snapshots.highest ?? snapshots.current;
           const partialPayload = {
             recoverySnapshots: snapshots,
             selectedSnapshot: recovery?.choice ?? null,
@@ -452,7 +463,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
         } finally {
           markFetJobFinished(jobId);
           if (isRedisReady()) {
-            await withTimeout(redis.del(cancellationKey(jobId)), 1500, 'Clear cancellation').catch(() => {});
+            await withTimeout(redis.del(cancellationKey(jobId), controlKey(jobId)), 1500, 'Clear controls').catch(() => {});
           }
         }
       }
@@ -492,3 +503,4 @@ export async function reconcileOrphanedRunningJobs(): Promise<number> {
     }
   );
 }
+

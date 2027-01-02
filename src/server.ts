@@ -1,3 +1,4 @@
+import { controlKey } from './worker/solverControl';
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -21,7 +22,7 @@ import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
 import { fetQueue, RandomSeedConfig } from './worker/queue';
 import { cancelActiveFetProcess } from './worker/processControl';
-import { requestWorkerCancellation } from './worker/cancellation';
+import { requestWorkerCancellation, cancellationKey } from './worker/cancellation';
 import { drainWorker } from './worker/lifecycle';
 import {
   getLatestJobProgress,
@@ -1008,6 +1009,28 @@ app.get(
     return res.json(record);
   })
 );
+
+app.post('/api/jobs/:jobId/control', authorize(Roles.ADMIN, Roles.SCHEDULER), asyncHandler(async (req, res) => {
+  const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+  if (!jobId) return;
+  const body = z.object({ action: z.enum(['pause', 'resume', 'stop']),
+    choice: z.enum(['current', 'highest']).default('highest') }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({error:'Invalid solver control request'});
+  const { rows } = await pool.query('SELECT status FROM timetable_jobs WHERE id = $1', [jobId]);
+  if (!rows.length) return res.status(404).json({error:'Job not found'});
+  if (rows[0].status !== 'RUNNING') return res.status(409).json({error:'Only running jobs support controls'});
+  if (!isRedisReady()) return res.status(503).json({error:'Worker control unavailable'});
+  const {action, choice} = body.data;
+  if (action !== 'stop' && process.platform === 'win32') {
+    return res.status(409).json({error:'Pause and resume require a POSIX worker'});
+  }
+  if (action === 'stop') {
+    await withTimeout(redis.set(cancellationKey(jobId), 'stop:' + choice, 'EX', 86400), 1500, 'Request stop');
+  } else {
+    await withTimeout(redis.set(controlKey(jobId), action === 'pause' ? 'paused' : 'running', 'EX', 86400), 1500, 'Request control');
+  }
+  return res.status(202).json({jobId, action, choice, requested:true});
+}));
 
 app.post(
   '/api/jobs/:jobId/cancel',
@@ -2129,4 +2152,5 @@ if (require.main === module) {
     process.exit(1);
   });
 }
+
 
