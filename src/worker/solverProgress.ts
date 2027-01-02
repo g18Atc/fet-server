@@ -123,6 +123,10 @@ export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
     result.elapsedSeconds = Number(timeMatch[1]);
   }
 
+  // fet-cl reports the current placement cursor during backtracking.
+  const cursor = line.match(/\badded_act\s*==\s*(\d{1,12})\b/i);
+  if (cursor) result.placedActivities = Number(cursor[1]);
+
   // Placed / total patterns: "Placed 42 of 100 activities", "placed 42/100"
   const ratioMatch = line.match(
     /\b(?:max(?:imum)? placed(?: activities)?|placed(?: activities)?)(?: ?[:=] ?| )(\d{1,12})(?: ?\/ ?| of )(\d{1,12})\b/i
@@ -137,7 +141,7 @@ export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
       ) ??
       line.match(/\bplaced (\d{1,12}) activit/i) ??
       line.match(/\b(\d{1,12}) activities? placed\b/i);
-    if (placedMatch) {
+    if (placedMatch && !cursor) {
       result.placedActivities = Number(placedMatch[1]);
     }
   }
@@ -181,13 +185,13 @@ export function createSolverProgressTracker(options: {
       totalActivities = Math.max(totalActivities, parsed.totalActivities);
     }
     if (parsed.placedActivities !== undefined) {
-      placedActivities = Math.max(0, parsed.placedActivities);
+      placedActivities = Math.min(totalActivities || Infinity, Math.max(0, parsed.placedActivities));
       if (parsed.stage === undefined && parsed.placedActivities > highestStage) {
-        highestStage = parsed.placedActivities;
+        highestStage = placedActivities;
       }
     }
     if (parsed.stage !== undefined) {
-      highestStage = Math.max(highestStage, parsed.stage);
+      highestStage = Math.min(totalActivities || Infinity, Math.max(highestStage, parsed.stage));
     }
     if (parsed.elapsedSeconds !== undefined) {
       elapsedMs = Math.max(elapsedMs, Math.round(parsed.elapsedSeconds * 1000));
