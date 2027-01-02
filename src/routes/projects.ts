@@ -24,7 +24,7 @@ import {
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
 import { diagnoseProjectInfeasibility } from '../services/diagnoseService';
-import { compareProjectVariants } from '../services/portfolioService';
+import { compareProjectVariants, computeStudentGaps } from '../services/portfolioService';
 import { getSolverAdapter } from '../services/solverAdapter';
 import { authorize } from '../middleware/auth';
 import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLimit';
@@ -688,14 +688,14 @@ projectsRouter.get(
     const jobsRes =
       requestedIds.length > 0
         ? await pool.query(
-            `SELECT id, soft_conflict_weight, is_locked, created_at
+            `SELECT id, result, soft_conflict_weight, is_locked, created_at
              FROM timetable_jobs
              WHERE project_id = $1 AND status = 'DONE' AND id = ANY($2::uuid[])
              ORDER BY created_at DESC`,
             [project.id, requestedIds]
           )
         : await pool.query(
-            `SELECT id, soft_conflict_weight, is_locked, created_at
+            `SELECT id, result, soft_conflict_weight, is_locked, created_at
              FROM timetable_jobs
              WHERE project_id = $1 AND status = 'DONE'
              ORDER BY created_at DESC
@@ -755,7 +755,24 @@ projectsRouter.get(
       studentSets: setsRes.rows.map((s) => s.name),
     });
 
-    return res.json({ projectId: project.id, ...comparison });
+    const validation = new Map(jobsRes.rows.map(j => [j.id, candidateValidation(j.result)]));
+    const hourIndex = Object.fromEntries(hoursRes.rows.map((h, i) => [h.name, i]));
+    const variants = comparison.variants.map(v => {
+      const check = validation.get(v.jobId);
+      const eligible = Boolean(check?.totalActivities && check.placedActivities === check.totalActivities &&
+        check.hardConflictCount === 0 && v.softConflictWeight !== null);
+      const teacherGaps = computeStudentGaps(
+        (allocsByJob.get(v.jobId) ?? []).map(a => ({...a, students:a.teachers})),
+        teachersRes.rows.map(t => t.name), daysRes.rows.map(d => d.name), hourIndex
+      );
+      return {...v, ...check, eligible, teacherTotalGaps: teacherGaps.totalGaps};
+    }).sort((a,b) => Number(b.eligible) - Number(a.eligible) ||
+      (a.softConflictWeight ?? Infinity) - (b.softConflictWeight ?? Infinity) ||
+      b.qualityIndex - a.qualityIndex || a.jobId.localeCompare(b.jobId))
+      .map((v, i) => ({...v, rank:i+1}));
+    return res.json({projectId: project.id, count: variants.length, variants,
+      recommendedJobId: variants.find(v => v.eligible)?.jobId ?? null});
+
   })
 );
 
