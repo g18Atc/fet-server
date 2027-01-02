@@ -1529,9 +1529,6 @@ app.post(
       }
       const problem = promotionProblem(candidate.result);
       if (problem) return { problem };
-      if (body.variantIndex !== undefined && body.variantIndex !== 1) {
-        return { problem: 'This job contains a single timetable candidate.' };
-      }
       await client.query(
         `UPDATE timetable_jobs SET is_active = FALSE WHERE project_id = $1 AND is_active = TRUE AND id <> $2`,
         [job.project_id, job.id]
