@@ -419,6 +419,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
              updated_at = NOW() WHERE id = $4`,
             [status, JSON.stringify(partialPayload), errorMessage, jobId]
           );
+          if (projectId && recovery) {
+            await persistSolvedAllocations(jobId, projectId, recovery.partialSchedule.allocations as import('../xml/fetParser').ScheduledSlot[])
+              .catch((err) => jobLog.warn({error: String(err)}, 'partial_allocation_persist_failed'));
+          }
           await publishJobEvent(jobId, tracker.snapshot(status, {
             type: isTimeout ? 'timeout' : 'status', error: errorMessage, ...partialPayload,
           }));
