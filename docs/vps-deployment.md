@@ -302,11 +302,12 @@ connection before saving known_hosts. The pipeline enforces host-key checking;
 it does not trust a fresh ssh-keyscan result. Database/Redis/JWT secrets stay
 in the VPS environment file and are not uploaded by CI.
 
-PR events run tests only. A push/merge to `main` runs tests, copies exactly
-that commit via SSH/SCP, and invokes the VPS deployment script. Like ODE, a
-delayed pipeline skips deployment if its branch has already advanced. CRLF
-private keys are normalized and validated before SSH; PuTTY `.ppk` files must
-be exported to OpenSSH format for CI. Adding the
+Woodpecker triggers only on push or merge to `main` (pull requests and
+non-`main` branches do not trigger pipelines). A push/merge to `main` runs
+tests, copies exactly that commit via SSH/SCP, and invokes the VPS deployment
+script. Like ODE, a delayed pipeline skips deployment if its branch has already
+advanced. CRLF private keys are normalized and validated before SSH; PuTTY
+`.ppk` files must be exported to OpenSSH format for CI. Adding the
 repository alone does not deploy. CI needs outbound SSH access to the VPS.
 No Docker socket or privileged Woodpecker plugin is needed in the agent.
 The GitHub `VPS Integration` workflow verifies the real container stack only on

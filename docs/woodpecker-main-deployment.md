@@ -8,10 +8,11 @@ are two independent repositories and pipelines:
 | `g18Atc/fet-server` | `main` | Test, build API image, drain workers, back up PostgreSQL, migrate, restart API/workers/web |
 | `g18Atc/fet-frontend` | `main` | Test, build Vite for `/fet/`, upload static assets, atomically publish |
 
-Both pipelines also verify pull requests without deploying. A merge to `main`
-produces the push event that deploys; direct pushes to `main` also deploy. Use
-GitHub branch protection to require PR review and passing checks if merges must
-be the only production trigger. Pushes to `develop` do not deploy.
+Both pipelines trigger only on push or merge to `main` (pull requests and
+`develop` pushes do not trigger Woodpecker). A merge to `main` produces the
+push event that verifies and deploys; direct pushes to `main` also deploy. Use
+GitHub branch protection to require PR review if merges must be the only
+production trigger.
 
 ## One-time setup in PuTTY
 
