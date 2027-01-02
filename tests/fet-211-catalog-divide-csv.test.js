@@ -253,7 +253,7 @@ test('FET-211: all 7 FET CSV entity types round-trip cleanly between exportProje
     if (q.includes('FROM activities')) {
       return {
         rows: [
-          { id: randomUUID(), project_id: projectId, fet_activity_id: 1, activity_group_id: 1, subject_id: s1Id, subject_name: 'Math', duration: 2, total_duration: 2, active: true, number_of_students: 30, comments: '', teachers: ['Alice'], students: ['Y1-A'], activity_tags: ['Lecture'] },
+          { id: randomUUID(), project_id: projectId, fet_activity_id: 1, activity_group_id: 1, subject_name: 'Math', duration: 2, total_duration: 2, active: true, number_of_students: 30, comments: '', teachers: ['Alice'], students: ['Y1-A'], activity_tags: ['Lecture'] },
         ],
       };
     }
@@ -272,6 +272,19 @@ test('FET-211: all 7 FET CSV entity types round-trip cleanly between exportProje
       const match = q.match(/INSERT INTO (\w+)/);
       if (match) {
         const table = match[1];
+        if (table === 'activities') {
+          const columnMatch = q.match(/INSERT INTO activities \(([^)]+)\)/);
+          assert.ok(columnMatch, 'Expected activities INSERT column list');
+          const schemaColumns = new Set([
+            'id', 'project_id', 'fet_activity_id', 'activity_group_id', 'subject_name',
+            'teachers', 'students', 'activity_tags', 'duration', 'total_duration',
+            'number_of_students', 'active', 'comments',
+          ]);
+          const columns = columnMatch[1].split(',').map((column) => column.trim());
+          assert.ok(columns.includes('subject_name'), 'Expected subject_name from the activities schema');
+          assert.ok(!columns.includes('subject_id'), 'activities schema does not define subject_id');
+          assert.ok(columns.every((column) => schemaColumns.has(column)), 'Activities INSERT must use schema columns');
+        }
         const prev = capturedInserts.get(table) ?? [];
         prev.push({ sql: q, params });
         capturedInserts.set(table, prev);
@@ -306,6 +319,11 @@ test('FET-211: all 7 FET CSV entity types round-trip cleanly between exportProje
       'Id,Activity_Group_Id,Teachers,Subject,Activity_Tags,Students,Duration,Total_Duration,Active,Comments\n,10,Alice,Math,Lecture,Y1-A,1+2,3,true,split\n'
     );
     assert.equal(splitRes.rowsProcessed, 2);
+
+    const activityInserts = capturedInserts.get('activities') ?? [];
+    assert.ok(activityInserts.length >= 2, 'Expected activities INSERT statements');
+    assert.ok(activityInserts.every((item) => item.params[4] === 'Math'),
+      'Expected the CSV Subject value in activities.subject_name');
   } finally {
     pool.query = origPoolQuery;
     pool.connect = origPoolConnect;
