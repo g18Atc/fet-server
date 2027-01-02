@@ -257,6 +257,7 @@ GET | /api/jobs/:jobId/export/html | Export printable branded HTML timetable gri
 GET | /api/jobs/:jobId/export/xlsx | Export multi-sheet Excel SpreadsheetML workbook
 POST | /api/jobs/:jobId/lock | Lock solved activities in time/space (FET Lock)
 POST | /api/jobs/:jobId/unlock | Unlock locked activities (FET Unlock)
+POST | /api/jobs/:jobId/promote | Promote a completed solver job/variant to the project's Active Timetable
 POST | /api/jobs/:jobId/allocations/:allocationId/validate-move | Validate interactive move across all 6 clash categories
 POST | /api/jobs/:jobId/allocations/:allocationId/move | Commit validated move or swap and invalidate Redis cache
 POST | /api/jobs/:jobId/resolve-subset | Re-solve unlocked activities while keeping locked allocations pinned
@@ -323,7 +324,7 @@ app.get(
     }
 
     const jobRes = await pool.query(
-      `SELECT id FROM timetable_jobs WHERE project_id = $1 AND status = 'DONE' ORDER BY updated_at DESC LIMIT 1`,
+      `SELECT id FROM timetable_jobs WHERE project_id = $1 AND status = 'DONE' ORDER BY is_active DESC, promoted_at DESC NULLS LAST, updated_at DESC LIMIT 1`,
       [project.id]
     );
     let allocations: any[] = [];
@@ -1440,6 +1441,99 @@ app.post(
     });
 
     return res.json({ jobId: job.id, projectId: job.project_id, lockedActivities: lockedCount });
+  })
+);
+
+const PromoteJobBodySchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+  variantIndex: z.coerce.number().int().min(1).max(10).optional(),
+});
+
+async function canAccessProjectForUser(
+  projectId: string,
+  user: NonNullable<Request['user']>
+): Promise<boolean> {
+  const projRes = await pool.query(`SELECT id, organization_id FROM projects WHERE id = $1`, [projectId]);
+  const projectOrgId = (projRes.rows[0] as { organization_id?: string | null } | undefined)?.organization_id ?? null;
+
+  if (projectOrgId) {
+    if (user.organizationId && user.organizationId === projectOrgId) {
+      return true;
+    }
+    const orgMember = await pool.query(
+      `SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2`,
+      [projectOrgId, user.id]
+    );
+    return orgMember.rows.length > 0;
+  }
+
+  if (user.role === Roles.ADMIN) {
+    return true;
+  }
+
+  const membership = await pool.query(
+    `SELECT id FROM project_memberships WHERE project_id = $1 AND user_id = $2`,
+    [projectId, user.id]
+  );
+  return membership.rows.length > 0;
+}
+
+// 12b. Promote a solved job/variant to the project's Active Timetable
+app.post(
+  '/api/jobs/:jobId/promote',
+  authorize(Roles.ADMIN, Roles.SCHEDULER),
+  asyncHandler(async (req, res) => {
+    const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+    if (!jobId) return;
+    const body = parseBody(PromoteJobBodySchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const jobRes = await pool.query(
+      `SELECT id, project_id, status, is_active, promoted_at FROM timetable_jobs WHERE id = $1`,
+      [jobId]
+    );
+    if (jobRes.rows.length === 0) return res.status(404).json({ error: 'Job not found' });
+    const job = jobRes.rows[0];
+
+    if (!job.project_id) {
+      return res.status(400).json({ error: 'Job is not linked to a persisted project' });
+    }
+
+    if (body.projectId) {
+      const resolved = await resolveProject(body.projectId);
+      if (!resolved || resolved.id !== job.project_id) {
+        return res.status(409).json({ error: 'Job does not belong to the specified project' });
+      }
+    }
+
+    if (req.user && !(await canAccessProjectForUser(job.project_id, req.user))) {
+      return res.status(403).json({ error: 'Forbidden: cross-tenant access denied' });
+    }
+
+    if (job.status !== 'DONE') {
+      return res.status(409).json({
+        error: `Cannot promote job in status ${job.status}; only DONE timetables can be promoted`,
+      });
+    }
+
+    const promotedAt = await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE timetable_jobs SET is_active = FALSE WHERE project_id = $1 AND is_active = TRUE AND id <> $2`,
+        [job.project_id, job.id]
+      );
+      const updated = await client.query(
+        `UPDATE timetable_jobs SET is_active = TRUE, promoted_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING promoted_at`,
+        [job.id]
+      );
+      return updated.rows[0]?.promoted_at ?? new Date();
+    });
+
+    return res.json({
+      projectId: job.project_id,
+      activeJobId: job.id,
+      ...(body.variantIndex !== undefined ? { activeVariantIndex: body.variantIndex } : {}),
+      promotedAt: promotedAt instanceof Date ? promotedAt.toISOString() : String(promotedAt),
+    });
   })
 );
 
