@@ -258,6 +258,19 @@ test('POST /api/jobs/:jobId/promote atomically updates active job and jobs/lates
     return { rows: [] };
   };
 
+  jobs.get(job2).result = {
+    totalActivities: 42,
+    schedule: Array.from({length:42}, (_, i) => ({activityId:i+1, day:'Monday', hour:'08:00'})),
+    softConflicts: {raw:'Total soft conflicts: 0', violations:[]}
+  };
+  const complete = jobs.get(job2).result;
+  jobs.get(job2).result = {...complete, totalActivities:589};
+  const rejected = await send('POST', `/api/jobs/${job2}/promote`, {projectId}, authHeader(Roles.SCHEDULER));
+  assert.equal(rejected.status, 409);
+  assert.equal(jobs.get(job1).is_active, true);
+  jobs.get(job2).result = complete;
+  txSteps.length = 0;
+
   const promoteRes = await send(
     'POST',
     `/api/jobs/${job2}/promote`,
