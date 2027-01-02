@@ -224,8 +224,8 @@ test('GET /api/projects/:projectId/jobs/compare ranks variants by TQI and softCo
     if (q.includes('FROM timetable_jobs')) {
       return {
         rows: [
-          { id: jobA, soft_conflict_weight: '12', is_locked: false, created_at: '2026-12-12T00:00:00Z' },
-          { id: jobB, soft_conflict_weight: '0', is_locked: false, created_at: '2026-12-12T01:00:00Z' },
+          { id: jobA, result: { totalActivities: 2, schedule: [{ activityId: 1, day: 'Mon', hour: '08:00' }, { activityId: 2, day: 'Mon', hour: '09:00' }], softConflicts: { raw: 'validated', violations: [] } }, soft_conflict_weight: '12', is_locked: false, created_at: '2026-12-12T00:00:00Z' },
+          { id: jobB, result: { totalActivities: 2, schedule: [{ activityId: 1, day: 'Mon', hour: '08:00' }, { activityId: 2, day: 'Mon', hour: '09:00' }], softConflicts: { raw: 'validated', violations: [] } }, soft_conflict_weight: '0', is_locked: false, created_at: '2026-12-12T01:00:00Z' },
         ],
       };
     }

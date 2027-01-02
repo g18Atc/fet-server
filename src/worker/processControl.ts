@@ -1,7 +1,7 @@
 import { ChildProcess } from 'child_process';
 
 export class FetJobCancelledError extends Error {
-  constructor(jobId: string) {
+  constructor(jobId: string, public readonly recoveryChoice: 'current' | 'highest' = 'highest') {
     super(`FET job ${jobId} was cancelled`);
     this.name = 'FetJobCancelledError';
   }

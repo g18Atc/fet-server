@@ -70,6 +70,7 @@ export interface SolverProgressEvent {
   initialActivityOrder?: InitialActivityOrderEntry[];
   log?: SolverLogEntry;
   logs?: SolverLogEntry[];
+  controlState?: 'running' | 'paused';
   recoverySnapshots?: Record<string, unknown>;
   selectedSnapshot?: string | null;
   partialSchedule?: PartialScheduleSnapshot | null;
