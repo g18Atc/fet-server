@@ -45,6 +45,15 @@ export interface PartialScheduleSnapshot {
   unplacedActivities: UnplacedActivityDiagnostic[];
 }
 
+export interface InitialActivityOrderEntry {
+  activityId: number;
+  duration?: number;
+  teachers?: string[];
+  students?: string[];
+  subject?: string;
+  nIncompatible?: number;
+}
+
 export interface SolverProgressEvent {
   type: SolveStreamEventType;
   jobId: string;
@@ -58,8 +67,12 @@ export interface SolverProgressEvent {
   startedAt?: string;
   softConflictWeight?: number | null;
   error?: string | null;
+  initialActivityOrder?: InitialActivityOrderEntry[];
   log?: SolverLogEntry;
   logs?: SolverLogEntry[];
+  controlState?: 'running' | 'paused';
+  recoverySnapshots?: Record<string, unknown>;
+  selectedSnapshot?: string | null;
   partialSchedule?: PartialScheduleSnapshot | null;
   unplacedActivityIds?: number[];
   unplacedActivities?: UnplacedActivityDiagnostic[];
@@ -123,6 +136,10 @@ export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
     result.elapsedSeconds = Number(timeMatch[1]);
   }
 
+  // fet-cl reports the current placement cursor during backtracking.
+  const cursor = line.match(/\badded_act\s*==\s*(\d{1,12})\b/i);
+  if (cursor) result.placedActivities = Number(cursor[1]);
+
   // Placed / total patterns: "Placed 42 of 100 activities", "placed 42/100"
   const ratioMatch = line.match(
     /\b(?:max(?:imum)? placed(?: activities)?|placed(?: activities)?)(?: ?[:=] ?| )(\d{1,12})(?: ?\/ ?| of )(\d{1,12})\b/i
@@ -137,7 +154,7 @@ export function parseVerboseProgressLine(rawLine: string): ParsedProgressLine {
       ) ??
       line.match(/\bplaced (\d{1,12}) activit/i) ??
       line.match(/\b(\d{1,12}) activities? placed\b/i);
-    if (placedMatch) {
+    if (placedMatch && !cursor) {
       result.placedActivities = Number(placedMatch[1]);
     }
   }
@@ -160,6 +177,7 @@ export function createSolverProgressTracker(options: {
   jobId: string;
   totalActivities?: number;
   startTimeMs?: number;
+  activities?: Array<{ id: number; duration: number; teachers: string[]; students: string[]; subject: string }>;
 }) {
   const startTimeMs = options.startTimeMs ?? Date.now();
   const startedAt = new Date(startTimeMs).toISOString();
@@ -171,23 +189,40 @@ export function createSolverProgressTracker(options: {
   let stderrBuffer = '';
   let seq = 0;
   const logs: SolverLogEntry[] = [];
+  const initialActivityOrder: InitialActivityOrderEntry[] = [];
+  const orderedIds = new Set<number>();
+  const activityMap = new Map((options.activities ?? []).map(a => [a.id, a]));
 
   function recordLine(rawLine: string, isStderr: boolean) {
     const trimmed = rawLine.trim();
     if (!trimmed) return;
 
+    const incompat = trimmed.match(/\bnIncompatible\s*[:=]+\s*(\d+)/i);
+    const activityId = trimmed.match(/\b(?:activity(?:\s+id)?|id)\s*[:=]+\s*(\d+)/i);
+    if (incompat && activityId) {
+      const id = Number(activityId[1]);
+      if (!orderedIds.has(id)) {
+        orderedIds.add(id);
+        const activity = activityMap.get(id);
+        initialActivityOrder.push({
+          activityId: id, nIncompatible: Number(incompat[1]),
+          ...(activity ? { duration: activity.duration, teachers: activity.teachers,
+            students: activity.students, subject: activity.subject } : {}),
+        });
+      }
+    }
     const parsed = parseVerboseProgressLine(trimmed);
     if (parsed.totalActivities !== undefined && parsed.totalActivities > 0) {
       totalActivities = Math.max(totalActivities, parsed.totalActivities);
     }
     if (parsed.placedActivities !== undefined) {
-      placedActivities = Math.max(0, parsed.placedActivities);
+      placedActivities = Math.min(totalActivities || Infinity, Math.max(0, parsed.placedActivities));
       if (parsed.stage === undefined && parsed.placedActivities > highestStage) {
-        highestStage = parsed.placedActivities;
+        highestStage = placedActivities;
       }
     }
     if (parsed.stage !== undefined) {
-      highestStage = Math.max(highestStage, parsed.stage);
+      highestStage = Math.min(totalActivities || Infinity, Math.max(highestStage, parsed.stage));
     }
     if (parsed.elapsedSeconds !== undefined) {
       elapsedMs = Math.max(elapsedMs, Math.round(parsed.elapsedSeconds * 1000));
@@ -265,6 +300,7 @@ export function createSolverProgressTracker(options: {
       startedAt,
       updatedAt: new Date(nowMs).toISOString(),
       logs: [...logs],
+      initialActivityOrder: [...initialActivityOrder],
       ...overrides,
     };
   }
@@ -279,6 +315,7 @@ export function createSolverProgressTracker(options: {
       highestStage,
       elapsedMs: Math.max(elapsedMs, Date.now() - startTimeMs),
       logs: [...logs],
+      initialActivityOrder: [...initialActivityOrder],
     }),
   };
 }

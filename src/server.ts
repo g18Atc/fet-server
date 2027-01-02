@@ -1,3 +1,5 @@
+import { controlKey } from './worker/solverControl';
+import { promotionProblem } from './worker/promotionValidation';
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
@@ -21,7 +23,7 @@ import { buildFetXml } from './xml/fetSerializer';
 import { parseFetInputXml } from './xml/fetImporter';
 import { fetQueue, RandomSeedConfig } from './worker/queue';
 import { cancelActiveFetProcess } from './worker/processControl';
-import { requestWorkerCancellation } from './worker/cancellation';
+import { requestWorkerCancellation, cancellationKey } from './worker/cancellation';
 import { drainWorker } from './worker/lifecycle';
 import {
   getLatestJobProgress,
@@ -812,6 +814,8 @@ async function fetchJobRecord(jobId: string) {
     error: row.error as string | null,
     softConflictWeight: row.soft_conflict_weight !== null ? Number(row.soft_conflict_weight) : null,
     isLocked: Boolean(row.is_locked),
+    ...(resultObj?.recoverySnapshots !== undefined ? { recoverySnapshots: resultObj.recoverySnapshots as Record<string, unknown>, selectedSnapshot: resultObj.selectedSnapshot as string | null } : {}),
+    ...(Array.isArray(resultObj?.initialActivityOrder) ? { initialActivityOrder: resultObj.initialActivityOrder as SolverProgressEvent["initialActivityOrder"] } : {}),
     ...(resultObj?.partialSchedule !== undefined
       ? { partialSchedule: resultObj.partialSchedule }
       : {}),
@@ -890,6 +894,8 @@ function buildStreamSnapshotFromRecord(
     updatedAt: new Date(updatedMs).toISOString(),
     softConflictWeight: 'softConflictWeight' in record ? record.softConflictWeight : null,
     error: record.error ?? null,
+    ...(resultObj?.recoverySnapshots !== undefined ? { recoverySnapshots: resultObj.recoverySnapshots as Record<string, unknown>, selectedSnapshot: resultObj.selectedSnapshot as string | null } : {}),
+    ...(Array.isArray(resultObj?.initialActivityOrder) ? { initialActivityOrder: resultObj.initialActivityOrder as SolverProgressEvent["initialActivityOrder"] } : {}),
     ...(resultObj?.partialSchedule !== undefined
       ? { partialSchedule: resultObj.partialSchedule as SolverProgressEvent['partialSchedule'] }
       : {}),
@@ -1003,9 +1009,35 @@ app.get(
       return res.status(404).json({ error: 'Job not found' });
     }
 
+    if (record.status === 'RUNNING') {
+      const progress = await getLatestJobProgress(parsedId.data);
+      if (progress?.status === 'RUNNING') return res.json({...record, ...progress, progress});
+    }
     return res.json(record);
   })
 );
+
+app.post('/api/jobs/:jobId/control', authorize(Roles.ADMIN, Roles.SCHEDULER), asyncHandler(async (req, res) => {
+  const jobId = parseUuidParam(req.params.jobId, 'jobId', res);
+  if (!jobId) return;
+  const body = z.object({ action: z.enum(['pause', 'resume', 'stop']),
+    choice: z.enum(['current', 'highest']).default('highest') }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({error:'Invalid solver control request'});
+  const { rows } = await pool.query('SELECT status FROM timetable_jobs WHERE id = $1', [jobId]);
+  if (!rows.length) return res.status(404).json({error:'Job not found'});
+  if (rows[0].status !== 'RUNNING') return res.status(409).json({error:'Only running jobs support controls'});
+  if (!isRedisReady()) return res.status(503).json({error:'Worker control unavailable'});
+  const {action, choice} = body.data;
+  if (action !== 'stop' && process.platform === 'win32') {
+    return res.status(409).json({error:'Pause and resume require a POSIX worker'});
+  }
+  if (action === 'stop') {
+    await withTimeout(redis.set(cancellationKey(jobId), 'stop:' + choice, 'EX', 86400), 1500, 'Request stop');
+  } else {
+    await withTimeout(redis.set(controlKey(jobId), action === 'pause' ? 'paused' : 'running', 'EX', 86400), 1500, 'Request control');
+  }
+  return res.status(202).json({jobId, action, choice, requested:true});
+}));
 
 app.post(
   '/api/jobs/:jobId/cancel',
@@ -1158,7 +1190,7 @@ app.get(
       return res.json({
         jobId: record.jobId,
         viewType,
-        softConflicts: record.result.softConflicts ?? { totalWeight: 0, lines: [] },
+        softConflicts: record.result.softConflicts ?? { totalWeight: null, totalConflicts: null, brokenConstraintCount: null, violations: [], raw: '', lines: [] },
         summary: record.result.summary ?? null,
       });
     }
@@ -1517,6 +1549,17 @@ app.post(
     }
 
     const promotedAt = await withTransaction(async (client) => {
+      // Serialize promotions for the project and re-read the candidate under lock.
+      await client.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [job.project_id]);
+      const locked = await client.query(
+        'SELECT status, project_id, result FROM timetable_jobs WHERE id = $1 FOR UPDATE', [jobId]
+      );
+      const candidate = locked.rows[0];
+      if (!candidate || candidate.project_id !== job.project_id || candidate.status !== 'DONE') {
+        return { problem: 'The candidate changed. Refresh and try again.' };
+      }
+      const problem = promotionProblem(candidate.result);
+      if (problem) return { problem };
       await client.query(
         `UPDATE timetable_jobs SET is_active = FALSE WHERE project_id = $1 AND is_active = TRUE AND id <> $2`,
         [job.project_id, job.id]
@@ -1525,14 +1568,16 @@ app.post(
         `UPDATE timetable_jobs SET is_active = TRUE, promoted_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING promoted_at`,
         [job.id]
       );
-      return updated.rows[0]?.promoted_at ?? new Date();
+      return { date: updated.rows[0]?.promoted_at ?? new Date() };
     });
+    if ('problem' in promotedAt) return res.status(409).json({ code: 'INVALID_TIMETABLE', error: promotedAt.problem });
+    const promotionDate = promotedAt.date;
 
     return res.json({
       projectId: job.project_id,
       activeJobId: job.id,
       ...(body.variantIndex !== undefined ? { activeVariantIndex: body.variantIndex } : {}),
-      promotedAt: promotedAt instanceof Date ? promotedAt.toISOString() : String(promotedAt),
+      promotedAt: promotionDate instanceof Date ? promotionDate.toISOString() : String(promotionDate),
     });
   })
 );
@@ -2127,3 +2172,5 @@ if (require.main === module) {
     process.exit(1);
   });
 }
+
+

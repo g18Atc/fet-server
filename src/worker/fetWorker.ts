@@ -1,3 +1,5 @@
+import { controlKey, decodeStopChoice } from './solverControl';
+import { recoverAvailableSnapshots } from './recoverySnapshots';
 import { Worker, Job } from 'bullmq';
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
@@ -22,7 +24,8 @@ export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
-import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
+import { buildEnrichedTimetable, parseActivitiesXml, parseSoftConflictsTxt } from '../xml/fetParser';
+import { assertFetReferences } from '../xml/fetReferences';
 import {
   cancelActiveFetProcess,
   FetJobCancelledError,
@@ -38,6 +41,7 @@ import {
 import { publishJobEvent } from './jobProgressBus';
 import { createSolverProgressTracker } from './solverProgress';
 import { cancellationKey } from './cancellation';
+import { validatePlacements } from './validatePlacements';
 
 const MAX_LOG_BYTES = 32 * 1024;
 const PROGRESS_PUBLISH_INTERVAL_MS = 500;
@@ -122,12 +126,21 @@ function runFetBinary(
     let logs = '';
     const active = trackActiveFetProcess(jobId, child);
     let checkingCancellation = false;
+    let controlState: 'running' | 'paused' = 'running';
     const checkCancellation = async () => {
       if (checkingCancellation || !isRedisReady()) return;
       checkingCancellation = true;
       try {
         const requested = await withTimeout(redis.get(cancellationKey(jobId)), 1500, 'Read cancellation');
-        if (requested) active.terminate(new FetJobCancelledError(jobId));
+        if (requested) {
+          active.terminate(new FetJobCancelledError(jobId, decodeStopChoice(requested)));
+          return;
+        }
+        const desired = await withTimeout(redis.get(controlKey(jobId)), 1500, 'Read solver control');
+        if (process.platform !== 'win32' && !active.reason) {
+          if (desired === 'paused' && controlState === 'running' && child.kill('SIGSTOP')) controlState = 'paused';
+          if (desired === 'running' && controlState === 'paused' && child.kill('SIGCONT')) controlState = 'running';
+        }
       } catch {
         // Retry on the next tick if Redis temporarily disconnects.
       } finally {
@@ -142,7 +155,7 @@ function runFetBinary(
 
     const progressTimer = tracker
       ? setInterval(() => {
-          void publishJobEvent(jobId, tracker.snapshot('RUNNING'));
+          void publishJobEvent(jobId, tracker.snapshot('RUNNING', { controlState }));
         }, PROGRESS_PUBLISH_INTERVAL_MS)
       : null;
 
@@ -257,12 +270,13 @@ export function startFetWorker(options?: { concurrency?: number }) {
       let importedInput: ImportedFetDocument | null = null;
       try {
         importedInput = parseFetInputXml(rawXml);
-      } catch {
-        // Non-fatal: continue even if input metadata couldn't be parsed upfront
+      } catch (err) {
+        jobLog.warn({ error: String(err) }, 'input_metadata_parse_failed');
       }
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
-      const tracker = createSolverProgressTracker({ jobId, totalActivities });
+      const tracker = createSolverProgressTracker({ jobId, totalActivities, 
+          activities: importedInput?.activities,});
       const solveStartedAt = Date.now();
 
       markFetJobActive(jobId);
@@ -272,6 +286,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
           [jobId]
         );
         await publishJobEvent(jobId, tracker.snapshot('RUNNING', { type: 'status' }));
+        if (!importedInput) throw new Error('Invalid FET input XML');
+        assertFetReferences(importedInput);
         await fs.mkdir(outputDir, { recursive: true });
         await fs.writeFile(inputFile, rawXml, 'utf-8');
 
@@ -291,6 +307,10 @@ export function startFetWorker(options?: { concurrency?: number }) {
 
         const activitiesXml = await fs.readFile(activitiesXmlPath, 'utf-8');
         const rawSlots = parseActivitiesXml(activitiesXml);
+        const placements = validatePlacements(rawSlots, importedInput);
+        if (!placements.complete) {
+          throw new FetJobTimeoutError('Solver output is incomplete or contains invalid placements');
+        }
 
         let softConflictsTxt: string | null = null;
         if (softConflictsPath) {
@@ -308,6 +328,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
           placedActivities: enriched.schedule.length,
           totalActivities: Math.max(totalActivities, enriched.schedule.length),
           structuredLogs: state.logs,
+          initialActivityOrder: state.initialActivityOrder,
         };
 
         await pool.query(
@@ -391,19 +412,16 @@ export function startFetWorker(options?: { concurrency?: number }) {
         jobLog.warn({ status, durationSec, error: errorMessage }, 'fet_job_ended_unsuccessful');
         const state = tracker.getState();
 
-        if (isTimeout) {
-          let recovery = null;
-          try {
-            const highestStageFile = await findHighestStageTimetableFile(outputDir);
-            if (highestStageFile) {
-              const xml = await fs.readFile(highestStageFile, 'utf-8');
-              recovery = parseHighestStageSnapshot(xml, importedInput, state.highestStage);
-            }
-          } catch (parseErr: any) {
-            jobLog.warn({ error: parseErr.message }, 'highest_stage_snapshot_parse_failed');
-          }
-
+        if (isTimeout || isCancelled) {
+          const snapshots = await recoverAvailableSnapshots(outputDir, importedInput);
+          const choice: 'current' | 'highest' = err?.cause instanceof FetJobCancelledError ? err.cause.recoveryChoice : 'highest';
+          const recovery = snapshots[choice] ?? snapshots.highest ?? snapshots.current;
+          const { softConflictsPath } = await findOutputFiles(outputDir).catch(() => ({ softConflictsPath: null }));
+          const reportText = softConflictsPath ? await fs.readFile(softConflictsPath, 'utf-8').catch(() => '') : '';
           const partialPayload = {
+            softConflicts: parseSoftConflictsTxt(reportText),
+            recoverySnapshots: snapshots,
+            selectedSnapshot: recovery?.choice ?? null,
             partialSchedule: recovery?.partialSchedule ?? null,
             unplacedActivityIds: recovery?.unplacedActivityIds ?? [],
             unplacedActivities: recovery?.unplacedActivities ?? [],
@@ -412,37 +430,24 @@ export function startFetWorker(options?: { concurrency?: number }) {
             totalActivities: recovery?.totalActivities ?? totalActivities,
             logs: state.logs,
           };
-
           await pool.query(
-            `UPDATE timetable_jobs
-             SET status = 'TIMEOUT',
-                 result = $1,
-                 error = $2,
-                 updated_at = NOW()
-             WHERE id = $3`,
-            [JSON.stringify(partialPayload), errorMessage, jobId]
+            `UPDATE timetable_jobs SET status = $1, result = $2, error = $3,
+             updated_at = NOW() WHERE id = $4`,
+            [status, JSON.stringify(partialPayload), errorMessage, jobId]
           );
-
-          await publishJobEvent(
-            jobId,
-            tracker.snapshot('TIMEOUT', {
-              type: 'timeout',
-              error: errorMessage,
-              ...partialPayload,
-            })
-          );
+          if (projectId && recovery) {
+            await persistSolvedAllocations(jobId, projectId, recovery.partialSchedule.allocations as import('../xml/fetParser').ScheduledSlot[])
+              .catch((err) => jobLog.warn({error: String(err)}, 'partial_allocation_persist_failed'));
+          }
+          await publishJobEvent(jobId, tracker.snapshot(status, {
+            type: isTimeout ? 'timeout' : 'status', error: errorMessage, ...partialPayload,
+          }));
         } else {
           await pool.query(
             `UPDATE timetable_jobs SET status = $1, error = $2, updated_at = NOW() WHERE id = $3`,
             [status, errorMessage, jobId]
           );
-          await publishJobEvent(
-            jobId,
-            tracker.snapshot(status, {
-              type: status === 'CANCELLED' ? 'status' : 'error',
-              error: errorMessage,
-            })
-          );
+          await publishJobEvent(jobId, tracker.snapshot(status, { type: 'error', error: errorMessage }));
         }
         if (projectId && !isCancelled) {
           dispatchProjectWebhooks(projectId, 'job.failed', {
@@ -467,7 +472,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
         } finally {
           markFetJobFinished(jobId);
           if (isRedisReady()) {
-            await withTimeout(redis.del(cancellationKey(jobId)), 1500, 'Clear cancellation').catch(() => {});
+            await withTimeout(redis.del(cancellationKey(jobId), controlKey(jobId)), 1500, 'Clear controls').catch(() => {});
           }
         }
       }
@@ -507,3 +512,4 @@ export async function reconcileOrphanedRunningJobs(): Promise<number> {
     }
   );
 }
+

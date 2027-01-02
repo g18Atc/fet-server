@@ -30,7 +30,7 @@ test.beforeEach(() => { writes = []; states = []; unavailable = false; });
 test('remote cancellation persists a request until the worker confirms termination', async () => {
   states = ['RUNNING', 'CANCELLED'];
   assert.equal(await requestWorkerCancellation('job-1'), 'CANCELLED');
-  assert.deepEqual(writes, [[cancellationKey('job-1'), '1', 'EX', 86_400]]);
+  assert.deepEqual(writes, [[cancellationKey('job-1'), 'stop:highest', 'EX', 86_400]]);
 });
 
 test('a completion racing cancellation is reported as DONE rather than overwritten', async () => {

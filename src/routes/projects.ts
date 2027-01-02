@@ -1,3 +1,4 @@
+import { GENERATION_LIMITS, candidateValidation } from '../services/generationLimits';
 import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ import {
 } from '../services/projectService.js';
 import { ensureProjectMembership, Roles } from '../services/authService';
 import { diagnoseProjectInfeasibility } from '../services/diagnoseService';
-import { compareProjectVariants } from '../services/portfolioService';
+import { compareProjectVariants, computeStudentGaps } from '../services/portfolioService';
 import { getSolverAdapter } from '../services/solverAdapter';
 import { authorize } from '../middleware/auth';
 import { generateRateLimiter, importFetRateLimiter } from '../middleware/rateLimit';
@@ -34,6 +35,7 @@ import { FetModeSchema, RandomSeedSchema, TimetablePayloadSchema } from '../xml/
 import { asyncHandler, enqueueJob, parseBody, parseUuidParam } from './utils';
 
 export const projectsRouter = Router();
+projectsRouter.get('/api/solver/capabilities', (_req, res) => res.json({ limits: GENERATION_LIMITS }));
 
 const CreateEmptyProjectSchema = z.object({
   name: z.string().min(1),
@@ -49,8 +51,8 @@ const UpdateProjectSchema = z.object({
 });
 
 const GenerateProjectSchema = z.object({
-  timeLimitSeconds: z.number().int().min(5).max(600).default(60),
-  variants: z.number().int().min(1).max(10).default(1),
+  timeLimitSeconds: z.number().int().min(GENERATION_LIMITS.minTimeLimitSeconds).max(GENERATION_LIMITS.maxTimeLimitSeconds).default(60),
+  variants: z.number().int().min(GENERATION_LIMITS.minVariants).max(GENERATION_LIMITS.maxVariants).default(1),
   selectionMode: z.enum(['all', 'best']).default('all'),
   solver: z.enum(['fet-cl']).default('fet-cl'),
   randomSeed: RandomSeedSchema.optional(),
@@ -629,7 +631,7 @@ projectsRouter.get(
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
     const { rows } = await pool.query(
-      `SELECT j.id, j.status, j.error, j.time_limit_seconds, j.soft_conflict_weight,
+      `SELECT j.id, j.status, j.error, j.result, j.time_limit_seconds, j.soft_conflict_weight,
               j.is_locked, j.is_active, j.promoted_at, j.created_at, j.updated_at,
               COALESCE(a.rooms_used, 0)::int AS rooms_used,
               COALESCE(a.placed_activities, 0)::int AS placed_activities
@@ -659,6 +661,7 @@ projectsRouter.get(
         isLocked: r.is_locked,
         isActive: Boolean(r.is_active),
         promotedAt: r.promoted_at ?? null,
+        ...candidateValidation(r.result),
         roomsUsed: Number(r.rooms_used ?? 0),
         placedActivities: Number(r.placed_activities ?? 0),
         createdAt: r.created_at,
@@ -685,14 +688,14 @@ projectsRouter.get(
     const jobsRes =
       requestedIds.length > 0
         ? await pool.query(
-            `SELECT id, soft_conflict_weight, is_locked, created_at
+            `SELECT id, result, soft_conflict_weight, is_locked, created_at
              FROM timetable_jobs
              WHERE project_id = $1 AND status = 'DONE' AND id = ANY($2::uuid[])
              ORDER BY created_at DESC`,
             [project.id, requestedIds]
           )
         : await pool.query(
-            `SELECT id, soft_conflict_weight, is_locked, created_at
+            `SELECT id, result, soft_conflict_weight, is_locked, created_at
              FROM timetable_jobs
              WHERE project_id = $1 AND status = 'DONE'
              ORDER BY created_at DESC
@@ -752,7 +755,24 @@ projectsRouter.get(
       studentSets: setsRes.rows.map((s) => s.name),
     });
 
-    return res.json({ projectId: project.id, ...comparison });
+    const validation = new Map(jobsRes.rows.map(j => [j.id, candidateValidation(j.result)]));
+    const hourIndex = Object.fromEntries(hoursRes.rows.map((h, i) => [h.name, i]));
+    const variants = comparison.variants.map(v => {
+      const check = validation.get(v.jobId);
+      const eligible = Boolean(check?.totalActivities && check.placedActivities === check.totalActivities &&
+        check.hardConflictCount === 0 && v.softConflictWeight !== null);
+      const teacherGaps = computeStudentGaps(
+        (allocsByJob.get(v.jobId) ?? []).map(a => ({...a, students:a.teachers})),
+        teachersRes.rows.map(t => t.name), daysRes.rows.map(d => d.name), hourIndex
+      );
+      return {...v, ...check, eligible, teacherTotalGaps: teacherGaps.totalGaps};
+    }).sort((a,b) => Number(b.eligible) - Number(a.eligible) ||
+      (a.softConflictWeight ?? Infinity) - (b.softConflictWeight ?? Infinity) ||
+      b.qualityIndex - a.qualityIndex || a.jobId.localeCompare(b.jobId))
+      .map((v, i) => ({...v, rank:i+1}));
+    return res.json({projectId: project.id, count: variants.length, variants,
+      recommendedJobId: variants.find(v => v.eligible)?.jobId ?? null});
+
   })
 );
 

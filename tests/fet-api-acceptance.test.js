@@ -695,7 +695,10 @@ test('auto-assign room compilation is opt-in and only applies without active spa
         }],
       };
     }
-    if (text.includes('FROM buildings') || text.includes('FROM subjects') ||
+    if (text.includes('FROM subjects')) {
+      return { rows: [{ id: 'subject-id', project_id: projectId, name: 'Science', long_name: '', code: '', comments: '' }] };
+    }
+    if (text.includes('FROM buildings') ||
         text.includes('FROM activity_tags') || text.includes('FROM teachers') ||
         text.includes('FROM student_sets')) {
       return { rows: [] };

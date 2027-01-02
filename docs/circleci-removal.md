@@ -19,8 +19,8 @@ listed there:
    project's pipeline triggers in CircleCI and remove these repositories from
    the CircleCI App's selected repository access under the organization's
    [GitHub App installations](https://github.com/organizations/g18Atc/settings/installations).
-   Preserve access for unrelated projects. Do not uninstall Woodpecker or
-   SonarCloud integrations.
+   Preserve access for unrelated projects. Keep Woodpecker active for
+   deployments.
 3. Remove obsolete CircleCI project environment variables, SSH keys, and project
    tokens after disconnecting. Do not revoke a shared SSH key on the VPS if
    Woodpecker still uses it. Do not remove the GitHub checkout keys merely
