@@ -275,7 +275,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
       }
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
-      const tracker = createSolverProgressTracker({ jobId, totalActivities });
+      const tracker = createSolverProgressTracker({ jobId, totalActivities, 
+          activities: importedInput?.activities,});
       const solveStartedAt = Date.now();
 
       markFetJobActive(jobId);
@@ -327,6 +328,7 @@ export function startFetWorker(options?: { concurrency?: number }) {
           placedActivities: enriched.schedule.length,
           totalActivities: Math.max(totalActivities, enriched.schedule.length),
           structuredLogs: state.logs,
+          initialActivityOrder: state.initialActivityOrder,
         };
 
         await pool.query(
