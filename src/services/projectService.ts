@@ -4,6 +4,7 @@ import { PoolClient } from 'pg';
 import { pool } from '../config/db';
 import { runProjectDiagnostics } from './diagnosticsService';
 import { parseFetInputXml } from '../xml/fetImporter';
+import { assertFetReferences } from '../xml/fetReferences';
 import type { ScheduledSlot } from '../xml/fetParser';
 import { buildFetXml } from '../xml/fetSerializer';
 import type { TimetablePayload } from '../xml/schema';
@@ -187,6 +188,7 @@ export async function ingestFetXmlToDb(params: {
   createdBy?: string | null;
 }) {
   const imported = parseFetInputXml(params.fetXml);
+  assertFetReferences(imported);
   const projectName = params.name || imported.institutionName || 'Untitled FET Institution';
   const baseSlug = params.slug ? slugify(params.slug) : slugify(projectName);
 
@@ -308,7 +310,7 @@ export async function ingestFetXmlToDb(params: {
         r.name,
         r.longName ?? '',
         r.code ?? '',
-        r.capacity || 30,
+        r.capacity,
         r.virtual,
         JSON.stringify(r.setsOfRealRooms ?? []),
         r.comments ?? '',
@@ -787,7 +789,13 @@ export async function compileProjectToFetXml(
 ): Promise<string | null> {
   const snap = await loadProjectSnapshot(projectId);
   if (!snap) return null;
+  return buildProjectFetXml(snap, options);
+}
 
+export function buildProjectFetXml(
+  snap: NonNullable<Awaited<ReturnType<typeof loadProjectSnapshot>>>,
+  options: { autoAssignAnyRoomIfUnconstrained?: boolean; extraConstraints?: ExtraFetConstraint[] } = {}
+): string {
   const timeList: Record<string, unknown[]> = {};
   const spaceList: Record<string, unknown[]> = {};
 
@@ -991,7 +999,9 @@ export async function compileProjectToFetXml(
     },
   };
 
-  return xmlBuilder.build(fetObject);
+  const xml = xmlBuilder.build(fetObject);
+  assertFetReferences(parseFetInputXml(xml));
+  return xml;
 }
 
 export async function getProjectDiagnostics(projectId: string) {

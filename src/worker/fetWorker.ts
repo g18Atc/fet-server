@@ -22,6 +22,7 @@ export type { FetJobData, FetJobResult, RandomSeedConfig };
 import { persistSolvedAllocations } from '../services/projectService';
 import { dispatchProjectWebhooks } from '../services/webhookService';
 import { ImportedFetDocument, parseFetInputXml } from '../xml/fetImporter';
+import { assertFetReferences } from '../xml/fetReferences';
 import { buildEnrichedTimetable, parseActivitiesXml } from '../xml/fetParser';
 import {
   cancelActiveFetProcess,
@@ -258,8 +259,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
       let importedInput: ImportedFetDocument | null = null;
       try {
         importedInput = parseFetInputXml(rawXml);
-      } catch {
-        // Non-fatal: continue even if input metadata couldn't be parsed upfront
+      } catch (err) {
+        jobLog.warn({ error: String(err) }, 'input_metadata_parse_failed');
       }
       const totalActivities =
         importedInput?.activities.filter((activity) => activity.active !== false).length ?? 0;
@@ -273,6 +274,8 @@ export function startFetWorker(options?: { concurrency?: number }) {
           [jobId]
         );
         await publishJobEvent(jobId, tracker.snapshot('RUNNING', { type: 'status' }));
+        if (!importedInput) throw new Error('Invalid FET input XML');
+        assertFetReferences(importedInput);
         await fs.mkdir(outputDir, { recursive: true });
         await fs.writeFile(inputFile, rawXml, 'utf-8');
 
