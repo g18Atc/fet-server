@@ -45,6 +45,15 @@ export interface PartialScheduleSnapshot {
   unplacedActivities: UnplacedActivityDiagnostic[];
 }
 
+export interface InitialActivityOrderEntry {
+  activityId: number;
+  duration?: number;
+  teachers?: string[];
+  students?: string[];
+  subject?: string;
+  nIncompatible?: number;
+}
+
 export interface SolverProgressEvent {
   type: SolveStreamEventType;
   jobId: string;
@@ -58,6 +67,7 @@ export interface SolverProgressEvent {
   startedAt?: string;
   softConflictWeight?: number | null;
   error?: string | null;
+  initialActivityOrder?: InitialActivityOrderEntry[];
   log?: SolverLogEntry;
   logs?: SolverLogEntry[];
   partialSchedule?: PartialScheduleSnapshot | null;
@@ -164,6 +174,7 @@ export function createSolverProgressTracker(options: {
   jobId: string;
   totalActivities?: number;
   startTimeMs?: number;
+  activities?: Array<{ id: number; duration: number; teachers: string[]; students: string[]; subject: string }>;
 }) {
   const startTimeMs = options.startTimeMs ?? Date.now();
   const startedAt = new Date(startTimeMs).toISOString();
@@ -175,11 +186,28 @@ export function createSolverProgressTracker(options: {
   let stderrBuffer = '';
   let seq = 0;
   const logs: SolverLogEntry[] = [];
+  const initialActivityOrder: InitialActivityOrderEntry[] = [];
+  const orderedIds = new Set<number>();
+  const activityMap = new Map((options.activities ?? []).map(a => [a.id, a]));
 
   function recordLine(rawLine: string, isStderr: boolean) {
     const trimmed = rawLine.trim();
     if (!trimmed) return;
 
+    const incompat = trimmed.match(/\bnIncompatible\s*[:=]+\s*(\d+)/i);
+    const activityId = trimmed.match(/\b(?:activity(?:\s+id)?|id)\s*[:=]+\s*(\d+)/i);
+    if (incompat && activityId) {
+      const id = Number(activityId[1]);
+      if (!orderedIds.has(id)) {
+        orderedIds.add(id);
+        const activity = activityMap.get(id);
+        initialActivityOrder.push({
+          activityId: id, nIncompatible: Number(incompat[1]),
+          ...(activity ? { duration: activity.duration, teachers: activity.teachers,
+            students: activity.students, subject: activity.subject } : {}),
+        });
+      }
+    }
     const parsed = parseVerboseProgressLine(trimmed);
     if (parsed.totalActivities !== undefined && parsed.totalActivities > 0) {
       totalActivities = Math.max(totalActivities, parsed.totalActivities);
@@ -269,6 +297,7 @@ export function createSolverProgressTracker(options: {
       startedAt,
       updatedAt: new Date(nowMs).toISOString(),
       logs: [...logs],
+      initialActivityOrder: [...initialActivityOrder],
       ...overrides,
     };
   }
@@ -283,6 +312,7 @@ export function createSolverProgressTracker(options: {
       highestStage,
       elapsedMs: Math.max(elapsedMs, Date.now() - startTimeMs),
       logs: [...logs],
+      initialActivityOrder: [...initialActivityOrder],
     }),
   };
 }

@@ -5,6 +5,7 @@ import type { EnrichedTimetableResult, ScheduledSlot, SoftConflictsReport } from
 import type {
   PartialScheduleSnapshot,
   SolverLogEntry,
+  InitialActivityOrderEntry,
   UnplacedActivityDiagnostic,
 } from './solverProgress';
 
@@ -41,6 +42,7 @@ export interface FetJobResult {
   placedActivities?: number;
   totalActivities?: number;
   structuredLogs?: SolverLogEntry[];
+  initialActivityOrder?: InitialActivityOrderEntry[];
 }
 
 export function resolveFetEnginePaths() {

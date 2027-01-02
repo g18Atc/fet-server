@@ -14,3 +14,9 @@ test('German placement cursors survive fragmentation and backtracking', () => {
   assert.equal(state.placedActivities, 589);
   assert.equal(state.highestStage, 589);
 });
+test('initial ordering survives log retention', () => {
+  const tracker = createSolverProgressTracker({jobId:'order', totalActivities: 300});
+  for (let i = 1; i <= 300; i++) tracker.pushChunk('id=' + i + ' nIncompatible=4\n');
+  assert.equal(tracker.getState().initialActivityOrder.length, 300);
+  assert.equal(tracker.snapshot('RUNNING').initialActivityOrder[299].activityId, 300);
+});
