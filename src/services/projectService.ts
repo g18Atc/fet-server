@@ -1488,7 +1488,7 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
         }
       }
     } else if (entity === 'activities') {
-      const subjectIdByName = await ensureMissingNamedEntities(
+      await ensureMissingNamedEntities(
         client,
         'subjects',
         projectId,
@@ -1504,7 +1504,6 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
       for (const r of dataRows) {
         const subjectName = (r[3] || '').trim();
         if (!subjectName) continue;
-        const subjectId = subjectIdByName.get(subjectName) ?? null;
         const teachers = r[2] ? r[2].split('+').map((s) => s.trim()).filter(Boolean) : [];
         const activityTags = r[4] ? r[4].split('+').map((s) => s.trim()).filter(Boolean) : [];
         const students = r[5] ? r[5].split('+').map((s) => s.trim()).filter(Boolean) : [];
@@ -1533,7 +1532,6 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
             projectId,
             fetId,
             baseGroupId,
-            subjectId,
             subjectName,
             splitDurations[idx],
             totalDuration,
@@ -1555,7 +1553,6 @@ export async function importCsvIntoProject(projectId: string, entity: string, cs
           'project_id',
           'fet_activity_id',
           'activity_group_id',
-          'subject_id',
           'subject_name',
           'duration',
           'total_duration',
